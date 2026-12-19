@@ -85,7 +85,10 @@ button {
   margin: 6px 0;
   color: #444;
 }
-
+.task-main strong {
+  display: block;
+  margin-bottom: 6px;
+}
 .task-main small {
   color: #666;
 }
