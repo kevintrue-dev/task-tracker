@@ -1,4 +1,6 @@
 import cors from 'cors'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import express from 'express'
 import pg from 'pg'
 
@@ -257,6 +259,16 @@ app.delete('/api/tasks/:id', async (req, res) => {
     return res.status(404).json({ error: 'task not found' })
   }
   return res.status(204).send()
+})
+
+const distPath = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'dist',
+)
+app.use(express.static(distPath))
+app.get(/^(?!\/api).*/, (_req, res) => {
+  res.sendFile(path.join(distPath, 'index.html'))
 })
 
 initDatabase()
