@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
 type Status = 'todo' | 'in-progress' | 'done'
@@ -28,47 +28,10 @@ const projects: Project[] = [
   { id: 'learning', name: 'Learning' },
 ]
 
-const seedTasks: Task[] = [
-  {
-    id: '1',
-    title: 'Build task tracker UI',
-    description: 'Projects, priorities, due dates, search and filters.',
-    status: 'in-progress',
-    priority: 'high',
-    projectId: 'learning',
-    dueDate: new Date().toISOString().slice(0, 10),
-    tags: ['react', 'typescript'],
-    createdAt: new Date().toISOString(),
-    completedAt: null,
-  },
-  {
-    id: '2',
-    title: 'Add Express API',
-    description: 'Move tasks out of local state into a real backend.',
-    status: 'todo',
-    priority: 'high',
-    projectId: 'learning',
-    dueDate: '',
-    tags: ['node', 'api'],
-    createdAt: new Date().toISOString(),
-    completedAt: null,
-  },
-  {
-    id: '3',
-    title: 'Install Docker Desktop',
-    description: 'WSL 2 backend, hello-world verified.',
-    status: 'done',
-    priority: 'medium',
-    projectId: 'learning',
-    dueDate: '',
-    tags: ['docker'],
-    createdAt: new Date().toISOString(),
-    completedAt: new Date().toISOString(),
-  },
-]
-
 function App() {
-  const [tasks, setTasks] = useState<Task[]>(seedTasks)
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState(projects[0].id)
   const [priority, setPriority] = useState<Priority>('medium')
@@ -78,6 +41,17 @@ function App() {
   const [projectFilter, setProjectFilter] = useState('all')
 
   const today = new Date().toISOString().slice(0, 10)
+
+  useEffect(() => {
+    fetch('/api/tasks')
+      .then((response) => {
+        if (!response.ok) throw new Error(`API returned ${response.status}`)
+        return response.json() as Promise<Task[]>
+      })
+      .then(setTasks)
+      .catch(() => setError('Could not load tasks. Is the API running on port 3001?'))
+      .finally(() => setLoading(false))
+  }, [])
 
   const stats = useMemo(
     () => ({
@@ -113,45 +87,46 @@ function App() {
       })
   }, [tasks, search, statusFilter, projectFilter])
 
-  function addTask(event: React.FormEvent) {
+  async function addTask(event: React.FormEvent) {
     event.preventDefault()
     const cleanTitle = title.trim()
     if (!cleanTitle) return
-    setTasks((current) => [
-      {
-        id: crypto.randomUUID(),
-        title: cleanTitle,
-        description: '',
-        status: 'todo',
-        priority,
-        projectId,
-        dueDate,
-        tags: [],
-        createdAt: new Date().toISOString(),
-        completedAt: null,
-      },
-      ...current,
-    ])
+
+    const response = await fetch('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: cleanTitle, priority, projectId, dueDate }),
+    })
+    if (!response.ok) {
+      setError('Could not add task.')
+      return
+    }
+    const task = (await response.json()) as Task
+    setTasks((current) => [task, ...current])
     setTitle('')
     setDueDate('')
   }
 
-  function setStatus(id: string, status: Status) {
-    setTasks((current) =>
-      current.map((t) =>
-        t.id === id
-          ? {
-              ...t,
-              status,
-              completedAt:
-                status === 'done' ? new Date().toISOString() : null,
-            }
-          : t,
-      ),
-    )
+  async function setStatus(id: string, status: Status) {
+    const response = await fetch(`/api/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    })
+    if (!response.ok) {
+      setError('Could not update task.')
+      return
+    }
+    const updated = (await response.json()) as Task
+    setTasks((current) => current.map((t) => (t.id === id ? updated : t)))
   }
 
-  function deleteTask(id: string) {
+  async function deleteTask(id: string) {
+    const response = await fetch(`/api/tasks/${id}`, { method: 'DELETE' })
+    if (!response.ok) {
+      setError('Could not delete task.')
+      return
+    }
     setTasks((current) => current.filter((t) => t.id !== id))
   }
 
@@ -163,7 +138,7 @@ function App() {
     <main className="app">
       <header>
         <h1>Task Tracker</h1>
-        <p>React + TypeScript + Vite. API and Postgres come next.</p>
+        <p>React + TypeScript + Vite + Express API. Postgres comes next.</p>
       </header>
 
       <section className="stats" aria-label="Task summary">
@@ -237,6 +212,9 @@ function App() {
         </select>
       </section>
 
+      {loading && <p>Loading tasks…</p>}
+      {error && <p role="alert">{error}</p>}
+
       <ul className="task-list">
         {visibleTasks.map((task) => (
           <li key={task.id} className={task.status === 'done' ? 'done' : ''}>
@@ -265,7 +243,7 @@ function App() {
         ))}
       </ul>
 
-      {visibleTasks.length === 0 && <p>No tasks match those filters.</p>}
+      {!loading && visibleTasks.length === 0 && <p>No tasks match those filters.</p>}
     </main>
   )
 }
