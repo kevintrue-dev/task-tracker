@@ -138,7 +138,7 @@ function App() {
     <main className="app">
       <header>
         <h1>Task Tracker</h1>
-        <p>React + TypeScript + Vite + Express API. Postgres comes next.</p>
+        <p>React + TypeScript + Vite, with an Express API and Postgres.</p>
       </header>
 
       <section className="stats" aria-label="Task summary">
