@@ -1,0 +1,160 @@
+import cors from 'cors'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import express from 'express'
+import type pg from 'pg'
+import {
+  toTask,
+  type Priority,
+  type Status,
+  type Task,
+  type TaskRow,
+} from './db.js'
+
+const statuses: Status[] = ['todo', 'in-progress', 'done']
+const priorities: Priority[] = ['low', 'medium', 'high']
+
+const distPath = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'dist',
+)
+
+export function createApp(pool: pg.Pool): express.Express {
+  const app = express()
+
+  app.use(cors())
+  app.use(express.json())
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await pool.query('SELECT 1')
+      res.json({ ok: true, database: 'connected' })
+    } catch {
+      res.status(500).json({ ok: false, database: 'unavailable' })
+    }
+  })
+
+  app.get('/api/tasks', async (_req, res) => {
+    const { rows } = await pool.query<TaskRow>(
+      'SELECT * FROM tasks ORDER BY created_at DESC',
+    )
+    res.json(rows.map(toTask))
+  })
+
+  app.post('/api/tasks', async (req, res) => {
+    const { title, description, priority, projectId, dueDate, tags } = req.body
+
+    if (typeof title !== 'string' || !title.trim()) {
+      return res.status(400).json({ error: 'title is required' })
+    }
+    if (priority !== undefined && !priorities.includes(priority)) {
+      return res.status(400).json({ error: 'invalid priority' })
+    }
+
+    const { rows } = await pool.query<TaskRow>(
+      `INSERT INTO tasks
+        (id, title, description, status, priority, project_id, due_date, tags)
+       VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7)
+       RETURNING *`,
+      [
+        crypto.randomUUID(),
+        title.trim(),
+        typeof description === 'string' ? description : '',
+        priority ?? 'medium',
+        typeof projectId === 'string' ? projectId : 'personal',
+        typeof dueDate === 'string' ? dueDate : '',
+        Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
+      ],
+    )
+
+    return res.status(201).json(toTask(rows[0]))
+  })
+
+  app.patch('/api/tasks/:id', async (req, res) => {
+    const { title, description, status, priority, projectId, dueDate, tags } =
+      req.body
+
+    if (status !== undefined && !statuses.includes(status)) {
+      return res.status(400).json({ error: 'invalid status' })
+    }
+    if (priority !== undefined && !priorities.includes(priority)) {
+      return res.status(400).json({ error: 'invalid priority' })
+    }
+
+    const { rows: existing } = await pool.query<TaskRow>(
+      'SELECT * FROM tasks WHERE id = $1',
+      [req.params.id],
+    )
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'task not found' })
+    }
+
+    const current = toTask(existing[0])
+    const next: Task = {
+      ...current,
+      title:
+        typeof title === 'string' && title.trim() ? title.trim() : current.title,
+      description:
+        typeof description === 'string' ? description : current.description,
+      status: status ?? current.status,
+      priority: priority ?? current.priority,
+      projectId:
+        typeof projectId === 'string' ? projectId : current.projectId,
+      dueDate: typeof dueDate === 'string' ? dueDate : current.dueDate,
+      tags: Array.isArray(tags)
+        ? tags.filter((t) => typeof t === 'string')
+        : current.tags,
+      completedAt:
+        status === undefined
+          ? current.completedAt
+          : status === 'done'
+            ? new Date().toISOString()
+            : null,
+    }
+
+    const { rows } = await pool.query<TaskRow>(
+      `UPDATE tasks SET
+         title = $2,
+         description = $3,
+         status = $4,
+         priority = $5,
+         project_id = $6,
+         due_date = $7,
+         tags = $8,
+         completed_at = $9
+       WHERE id = $1
+       RETURNING *`,
+      [
+        next.id,
+        next.title,
+        next.description,
+        next.status,
+        next.priority,
+        next.projectId,
+        next.dueDate,
+        next.tags,
+        next.completedAt,
+      ],
+    )
+
+    return res.json(toTask(rows[0]))
+  })
+
+  app.delete('/api/tasks/:id', async (req, res) => {
+    const result = await pool.query('DELETE FROM tasks WHERE id = $1', [
+      req.params.id,
+    ])
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'task not found' })
+    }
+    return res.status(204).send()
+  })
+
+  app.use(express.static(distPath))
+  app.get(/^(?!\/api).*/, (_req, res) => {
+    res.sendFile(path.join(distPath, 'index.html'))
+  })
+
+  return app
+}
