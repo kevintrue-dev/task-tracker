@@ -247,3 +247,45 @@ describe('seedIfEmpty', () => {
     expect(list.body).toEqual([task])
   })
 })
+
+describe('invalid task IDs', () => {
+  it('returns 400 from PATCH', async () => {
+    const response = await request(app)
+      .patch('/api/tasks/not-a-uuid')
+      .send({ title: 'New title' })
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'invalid task id' })
+  })
+
+  it('returns 400 from DELETE', async () => {
+    const response = await request(app).delete('/api/tasks/not-a-uuid')
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'invalid task id' })
+  })
+})
+
+describe('missing JSON body', () => {
+  it('returns 400 from POST and saves nothing', async () => {
+    const response = await request(app).post('/api/tasks')
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'JSON body is required' })
+
+    const list = await request(app).get('/api/tasks')
+    expect(list.body).toEqual([])
+  })
+
+  it('returns 400 from PATCH and changes nothing', async () => {
+    const task = await createTask('Leave me alone')
+
+    const response = await request(app).patch(`/api/tasks/${task.id}`)
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'JSON body is required' })
+
+    const list = await request(app).get('/api/tasks')
+    expect(list.body).toEqual([task])
+  })
+})

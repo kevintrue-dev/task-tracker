@@ -20,6 +20,13 @@ const distPath = path.join(
   'dist',
 )
 
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isUuid(value: string): boolean {
+  return uuidPattern.test(value)
+}
+
 export function createApp(pool: pg.Pool): express.Express {
   const app = express()
 
@@ -43,6 +50,10 @@ export function createApp(pool: pg.Pool): express.Express {
   })
 
   app.post('/api/tasks', async (req, res) => {
+    if (req.body === undefined) {
+      return res.status(400).json({ error: 'JSON body is required' })
+    }
+
     const { title, description, priority, projectId, dueDate, tags } = req.body
 
     if (typeof title !== 'string' || !title.trim()) {
@@ -72,6 +83,14 @@ export function createApp(pool: pg.Pool): express.Express {
   })
 
   app.patch('/api/tasks/:id', async (req, res) => {
+    if (!isUuid(req.params.id)) {
+      return res.status(400).json({ error: 'invalid task id' })
+    }
+
+    if (req.body === undefined) {
+      return res.status(400).json({ error: 'JSON body is required' })
+    }
+    
     const { title, description, status, priority, projectId, dueDate, tags } =
       req.body
 
@@ -142,6 +161,10 @@ export function createApp(pool: pg.Pool): express.Express {
   })
 
   app.delete('/api/tasks/:id', async (req, res) => {
+    if (!isUuid(req.params.id)) {
+      return res.status(400).json({ error: 'invalid task id' })
+    }
+
     const result = await pool.query('DELETE FROM tasks WHERE id = $1', [
       req.params.id,
     ])
