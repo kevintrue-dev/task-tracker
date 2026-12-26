@@ -9,5 +9,6 @@
     "declarationMap": false,
     "sourceMap": false
   },
-  "include": ["server"]
+  "include": ["server"],
+  "exclude": ["server/**/*.test.ts", "server/test/**"]
 }
