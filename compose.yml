@@ -28,5 +28,23 @@ services:
       timeout: 5s
       retries: 10
 
+  db-test:
+    image: postgres:17-alpine
+    container_name: task-tracker-db-test
+    profiles: ['test']
+    environment:
+      POSTGRES_USER: tasktracker
+      POSTGRES_PASSWORD: tasktracker
+      POSTGRES_DB: tasktracker_test
+    ports:
+      - '5433:5432'
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h localhost -U tasktracker -d tasktracker_test']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
 volumes:
   task-tracker-data:
