@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getPendingMigrations, runMigrations } from './migrate.js'
 import { createEmptyDatabase, testPool } from './test/testDb.js'
 
+const allMigrations = ['0001_create_tasks.sql', '0002_add_task_checks.sql']
 let database: Awaited<ReturnType<typeof createEmptyDatabase>>
 
 beforeEach(async () => {
@@ -19,11 +20,29 @@ afterAll(async () => {
   await testPool.end()
 })
 
+// The table exactly as createSchema made it before migrations existed.
+async function createOldTasksTable(): Promise<void> {
+  await database.pool.query(`
+    CREATE TABLE tasks (
+      id UUID PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'todo',
+      priority TEXT NOT NULL DEFAULT 'medium',
+      project_id TEXT NOT NULL DEFAULT 'personal',
+      due_date TEXT NOT NULL DEFAULT '',
+      tags TEXT[] NOT NULL DEFAULT '{}',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      completed_at TIMESTAMPTZ
+    )
+  `)
+}
+
 describe('runMigrations', () => {
   it('applies every migration to an empty database', async () => {
     const applied = await runMigrations(database.pool)
 
-    expect(applied).toEqual(['0001_create_tasks.sql'])
+    expect(applied).toEqual(allMigrations)
 
     const records = await database.pool.query(
       'SELECT name FROM schema_migrations ORDER BY name',
@@ -46,21 +65,7 @@ describe('runMigrations', () => {
   })
 
   it('keeps existing tasks in a database without migration records', async () => {
-    // The table exactly as createSchema made it before migrations existed.
-    await database.pool.query(`
-      CREATE TABLE tasks (
-        id UUID PRIMARY KEY,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'todo',
-        priority TEXT NOT NULL DEFAULT 'medium',
-        project_id TEXT NOT NULL DEFAULT 'personal',
-        due_date TEXT NOT NULL DEFAULT '',
-        tags TEXT[] NOT NULL DEFAULT '{}',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        completed_at TIMESTAMPTZ
-      )
-    `)
+    await createOldTasksTable()
     await database.pool.query(
       `INSERT INTO tasks (id, title, status, priority, tags)
        VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}')`,
@@ -70,7 +75,7 @@ describe('runMigrations', () => {
 
     const applied = await runMigrations(database.pool)
 
-    expect(applied).toEqual(['0001_create_tasks.sql'])
+    expect(applied).toEqual(allMigrations)
     const after = await database.pool.query('SELECT * FROM tasks')
     expect(after.rows).toHaveLength(1)
     expect(after.rows).toEqual(before.rows)
@@ -186,5 +191,44 @@ describe('migration safety', () => {
     )
 
     expect(await getPendingMigrations(database.pool, directory)).toEqual([])
+  })
+})
+
+describe('task constraints', () => {
+  it.each([
+    ['status', 'finished', 'medium', 'tasks_status_check'],
+    ['priority', 'todo', 'urgent', 'tasks_priority_check'],
+  ])('rejects an invalid %s', async (_name, status, priority, constraint) => {
+    await runMigrations(database.pool)
+
+    await expect(
+      database.pool.query(
+        `INSERT INTO tasks (id, title, status, priority)
+         VALUES ($1, 'Bad task', $2, $3)`,
+        [crypto.randomUUID(), status, priority],
+      ),
+    ).rejects.toMatchObject({ code: '23514', constraint })
+  })
+
+  it('changes nothing when an existing task is invalid', async () => {
+    await createOldTasksTable()
+    await database.pool.query(
+      `INSERT INTO tasks (id, title, status)
+       VALUES ($1, 'Old bad task', 'finished')`,
+      [crypto.randomUUID()],
+    )
+    const before = await database.pool.query('SELECT * FROM tasks')
+
+    await expect(runMigrations(database.pool)).rejects.toThrow(
+      '0002_add_task_checks.sql failed and was rolled back',
+    )
+
+    const after = await database.pool.query('SELECT * FROM tasks')
+    expect(after.rows).toEqual(before.rows)
+
+    const records = await database.pool.query(
+      'SELECT name FROM schema_migrations',
+    )
+    expect(records.rows).toEqual([{ name: '0001_create_tasks.sql' }])
   })
 })
