@@ -12,5 +12,6 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
+COPY --from=build /app/migrations ./migrations
 EXPOSE 3001
 CMD ["node", "dist-server/index.js"]
