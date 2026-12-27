@@ -48,21 +48,11 @@ export function createPool(connectionString: string): pg.Pool {
   return new pg.Pool({ connectionString })
 }
 
-export async function createSchema(pool: pg.Pool): Promise<void> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS tasks (
-      id UUID PRIMARY KEY,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'todo',
-      priority TEXT NOT NULL DEFAULT 'medium',
-      project_id TEXT NOT NULL DEFAULT 'personal',
-      due_date TEXT NOT NULL DEFAULT '',
-      tags TEXT[] NOT NULL DEFAULT '{}',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      completed_at TIMESTAMPTZ
-    )
-  `)
+export function getDatabaseUrl(): string {
+  return (
+    process.env.DATABASE_URL ??
+    'postgres://tasktracker:tasktracker@localhost:5432/tasktracker'
+  )
 }
 
 export async function seedIfEmpty(pool: pg.Pool): Promise<void> {
