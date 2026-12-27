@@ -11,6 +11,7 @@
     "build:server": "tsc -p tsconfig.server.build.json",
     "start": "node dist-server/index.js",
     "db:migrate": "tsx server/migrate-cli.ts",
+    "db:seed": "tsx server/dev/seed-cli.ts",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",

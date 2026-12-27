@@ -1,5 +1,5 @@
 import { createApp } from './app.js'
-import { createPool, getDatabaseUrl, seedIfEmpty } from './db.js'
+import { createPool, getDatabaseUrl } from './db.js'
 import { getPendingMigrations } from './migrate.js'
 
 const port = Number(process.env.PORT ?? 3001)
@@ -14,7 +14,6 @@ async function checkDatabase() {
       `Missing migrations: ${pending.join(', ')}. Run npm run db:migrate`,
     )
   }
-  await seedIfEmpty(pool)
 }
 
 checkDatabase()
