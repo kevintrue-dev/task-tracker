@@ -17,3 +17,20 @@ export const testPool = createPool(testDatabaseUrl)
 export async function resetDatabase(): Promise<void> {
   await testPool.query('TRUNCATE tasks')
 }
+
+export async function createEmptyDatabase() {
+  const name = `migrate_${crypto.randomUUID().replaceAll('-', '_')}_test`
+  await testPool.query(`CREATE DATABASE ${name}`)
+
+  const url = new URL(testDatabaseUrl)
+  url.pathname = `/${name}`
+  const pool = createPool(url.toString())
+
+  async function drop(): Promise<void> {
+    await pool.end()
+    // FORCE disconnects anything still using this database.
+    await testPool.query(`DROP DATABASE ${name} WITH (FORCE)`)
+  }
+
+  return { pool, drop }
+}
