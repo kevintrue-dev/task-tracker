@@ -45,6 +45,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check migrations in the Docker image
+        run: |
+          docker build -t task-tracker:ci .
+          docker run --rm --network host -e DATABASE_URL=postgres://tasktracker:tasktracker@localhost:5433/tasktracker_test task-tracker:ci node dist-server/migrate-cli.js
+
       - name: Test
         run: npm test
 

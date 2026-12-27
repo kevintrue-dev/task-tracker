@@ -10,5 +10,5 @@
     "sourceMap": false
   },
   "include": ["server"],
-  "exclude": ["server/**/*.test.ts", "server/test/**"]
+  "exclude": ["server/**/*.test.ts", "server/test/**", "server/dev/**"]
 }

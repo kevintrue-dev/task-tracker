@@ -10,6 +10,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build: .
+    container_name: task-tracker-migrate
+    command: ['node', 'dist-server/migrate-cli.js']
+    environment:
+      DATABASE_URL: postgres://tasktracker:tasktracker@db:5432/tasktracker
+    depends_on:
+      db:
+        condition: service_healthy
 
   db:
     image: postgres:17-alpine

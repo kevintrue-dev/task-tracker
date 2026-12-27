@@ -2,13 +2,14 @@ import pg from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.js'
-import { createSchema, seedIfEmpty } from './db.js'
+import { seedIfEmpty } from './dev/seed.js'
+import { runMigrations } from './migrate.js'
 import { resetDatabase, testPool } from './test/testDb.js'
 
 const app = createApp(testPool)
 
 beforeAll(async () => {
-  await createSchema(testPool)
+  await runMigrations(testPool)
 })
 
 beforeEach(async () => {

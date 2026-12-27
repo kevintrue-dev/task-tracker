@@ -1,26 +1,28 @@
 import { createApp } from './app.js'
-import { createPool, createSchema, seedIfEmpty } from './db.js'
+import { createPool, getDatabaseUrl } from './db.js'
+import { getPendingMigrations } from './migrate.js'
 
 const port = Number(process.env.PORT ?? 3001)
-const databaseUrl =
-  process.env.DATABASE_URL ??
-  'postgres://tasktracker:tasktracker@localhost:5432/tasktracker'
 
-const pool = createPool(databaseUrl)
+const pool = createPool(getDatabaseUrl())
 const app = createApp(pool)
 
-async function initDatabase() {
-  await createSchema(pool)
-  await seedIfEmpty(pool)
+async function checkDatabase() {
+  const pending = await getPendingMigrations(pool)
+  if (pending.length > 0) {
+    throw new Error(
+      `Missing migrations: ${pending.join(', ')}. Run npm run db:migrate`,
+    )
+  }
 }
 
-initDatabase()
+checkDatabase()
   .then(() => {
     app.listen(port, () => {
       console.log(`API listening on http://localhost:${port}`)
     })
   })
   .catch((error) => {
-    console.error('Could not connect to Postgres. Is Docker db running?', error)
+    console.error('Could not start the server. Is Docker db running and migrated?', error)
     process.exit(1)
   })
