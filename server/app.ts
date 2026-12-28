@@ -10,6 +10,7 @@ import {
   type Task,
   type TaskRow,
 } from './db.js'
+import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -27,8 +28,15 @@ function isUuid(value: string): boolean {
   return uuidPattern.test(value)
 }
 
-export function createApp(pool: pg.Pool): express.Express {
+export function createApp(
+  pool: pg.Pool,
+  credentials?: BasicAuthCredentials,
+): express.Express {
   const app = express()
+
+  if (credentials) {
+    app.use(createBasicAuth(credentials))
+  }
 
   app.use(cors())
   app.use(express.json())
@@ -90,7 +98,7 @@ export function createApp(pool: pg.Pool): express.Express {
     if (req.body === undefined) {
       return res.status(400).json({ error: 'JSON body is required' })
     }
-    
+
     const { title, description, status, priority, projectId, dueDate, tags } =
       req.body
 
@@ -113,13 +121,14 @@ export function createApp(pool: pg.Pool): express.Express {
     const next: Task = {
       ...current,
       title:
-        typeof title === 'string' && title.trim() ? title.trim() : current.title,
+        typeof title === 'string' && title.trim()
+          ? title.trim()
+          : current.title,
       description:
         typeof description === 'string' ? description : current.description,
       status: status ?? current.status,
       priority: priority ?? current.priority,
-      projectId:
-        typeof projectId === 'string' ? projectId : current.projectId,
+      projectId: typeof projectId === 'string' ? projectId : current.projectId,
       dueDate: typeof dueDate === 'string' ? dueDate : current.dueDate,
       tags: Array.isArray(tags)
         ? tags.filter((t) => typeof t === 'string')
