@@ -1,11 +1,13 @@
 import { createApp } from './app.js'
 import { createPool, getDatabaseUrl } from './db.js'
 import { getPendingMigrations } from './migrate.js'
+import { getBasicAuthCredentials } from './config.js'
 
 const port = Number(process.env.PORT ?? 3001)
 
 const pool = createPool(getDatabaseUrl())
-const app = createApp(pool)
+const credentials = getBasicAuthCredentials()
+const app = createApp(pool, credentials)
 
 async function checkDatabase() {
   const pending = await getPendingMigrations(pool)
@@ -23,6 +25,9 @@ checkDatabase()
     })
   })
   .catch((error) => {
-    console.error('Could not start the server. Is Docker db running and migrated?', error)
+    console.error(
+      'Could not start the server. Is Docker db running and migrated?',
+      error,
+    )
     process.exit(1)
   })
