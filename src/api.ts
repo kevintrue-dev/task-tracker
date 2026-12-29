@@ -16,6 +16,7 @@ export interface Task {
 
 export interface NewTask {
   title: string
+  description: string
   priority: Priority
   projectId: string
   dueDate: string
