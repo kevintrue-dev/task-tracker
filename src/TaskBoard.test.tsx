@@ -23,9 +23,11 @@ const uiTask: Task = {
 }
 const dinnerTask: Task = { ...uiTask, id: '2', title: 'Go to Dinner' }
 const fetchMock = vi.fn<typeof fetch>()
+const onSessionExpired = vi.fn()
 
 beforeEach(() => {
   fetchMock.mockReset()
+  onSessionExpired.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -43,7 +45,7 @@ function reply(status: number, body?: object) {
 describe('TaskBoard', () => {
   it('shows the tasks from the server', async () => {
     reply(200, [uiTask, dinnerTask])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
 
     expect(await screen.findByText('Build task tracker UI')).toBeInTheDocument()
     expect(screen.getByText('Go to Dinner')).toBeInTheDocument()
@@ -51,7 +53,7 @@ describe('TaskBoard', () => {
 
   it('filters tasks by search text', async () => {
     reply(200, [uiTask, dinnerTask])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     await screen.findByText('Go to Dinner')
 
     fireEvent.change(screen.getByLabelText('Search tasks'), {
@@ -64,7 +66,7 @@ describe('TaskBoard', () => {
 
   it('shows an error when the tasks cannot be loaded', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not load tasks',
@@ -73,7 +75,7 @@ describe('TaskBoard', () => {
 
   it('adds a task and empties the title', async () => {
     reply(200, [])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     await screen.findByText('No tasks match those filters.')
     const titleInput = screen.getByLabelText('New task title')
 
@@ -87,7 +89,7 @@ describe('TaskBoard', () => {
 
   it('keeps the typed title when adding fails', async () => {
     reply(200, [])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     await screen.findByText('No tasks match those filters.')
     const titleInput = screen.getByLabelText('New task title')
 
@@ -103,7 +105,7 @@ describe('TaskBoard', () => {
 
   it('changes the status of a task', async () => {
     reply(200, [uiTask])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     const status = await screen.findByLabelText(
       'Status for Build task tracker UI',
     )
@@ -116,7 +118,7 @@ describe('TaskBoard', () => {
 
   it('deletes a task', async () => {
     reply(200, [uiTask])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     const title = await screen.findByText('Build task tracker UI')
 
     reply(204)
@@ -127,7 +129,7 @@ describe('TaskBoard', () => {
 
   it('keeps the task when deleting fails, then clears the error', async () => {
     reply(200, [uiTask])
-    render(<TaskBoard />)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
     const title = await screen.findByText('Build task tracker UI')
     const deleteButton = screen.getByRole('button', { name: 'Delete' })
 
@@ -141,6 +143,51 @@ describe('TaskBoard', () => {
     reply(204)
     fireEvent.click(deleteButton)
     await waitFor(() => expect(title).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('TaskBoard with an expired session', () => {
+  const message = 'Your session expired. Please sign in again.'
+
+  it('reports it when loading the tasks', async () => {
+    reply(401)
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
+
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalledWith(message))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'adding a task',
+      () => {
+        fireEvent.change(screen.getByLabelText('New task title'), {
+          target: { value: 'Water the plants' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+      },
+    ],
+    [
+      'changing a status',
+      () =>
+        fireEvent.change(screen.getByLabelText('Status for Go to Dinner'), {
+          target: { value: 'done' },
+        }),
+    ],
+    [
+      'deleting a task',
+      () => fireEvent.click(screen.getByRole('button', { name: 'Delete' })),
+    ],
+  ])('reports it when %s', async (_name, doAction) => {
+    reply(200, [dinnerTask])
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
+    await screen.findByText('Go to Dinner')
+
+    reply(401)
+    doAction()
+
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalledWith(message))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

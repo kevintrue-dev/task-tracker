@@ -3,6 +3,7 @@ import {
   createTask,
   deleteTask,
   getTasks,
+  SessionExpiredError,
   updateTaskStatus,
   type Priority,
   type Status,
@@ -20,7 +21,11 @@ const projects: Project[] = [
   { id: 'learning', name: 'Learning' },
 ]
 
-function TaskBoard() {
+interface TaskBoardProps {
+  onSessionExpired: (message: string) => void
+}
+
+function TaskBoard({ onSessionExpired }: TaskBoardProps) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -37,11 +42,15 @@ function TaskBoard() {
   useEffect(() => {
     getTasks()
       .then(setTasks)
-      .catch(() =>
-        setError('Could not load tasks. Is the API running on port 3001?'),
-      )
+      .catch((error: unknown) => {
+        if (error instanceof SessionExpiredError) {
+          onSessionExpired(error.message)
+        } else {
+          setError('Could not load tasks. Is the API running on port 3001?')
+        }
+      })
       .finally(() => setLoading(false))
-  }, [])
+  }, [onSessionExpired])
 
   const stats = useMemo(
     () => ({
@@ -76,6 +85,14 @@ function TaskBoard() {
       })
   }, [tasks, search, statusFilter, projectFilter])
 
+  function showError(error: unknown, message: string) {
+    if (error instanceof SessionExpiredError) {
+      onSessionExpired(error.message)
+    } else {
+      setError(message)
+    }
+  }
+
   async function addTask(event: React.FormEvent) {
     event.preventDefault()
     const cleanTitle = title.trim()
@@ -92,8 +109,8 @@ function TaskBoard() {
       setTitle('')
       setDueDate('')
       setError('')
-    } catch {
-      setError('Could not add task.')
+    } catch (error) {
+      showError(error, 'Could not add task.')
     }
   }
 
@@ -102,8 +119,8 @@ function TaskBoard() {
       const updated = await updateTaskStatus(id, status)
       setTasks((current) => current.map((t) => (t.id === id ? updated : t)))
       setError('')
-    } catch {
-      setError('Could not update task.')
+    } catch (error) {
+      showError(error, 'Could not update task.')
     }
   }
 
@@ -112,8 +129,8 @@ function TaskBoard() {
       await deleteTask(id)
       setTasks((current) => current.filter((t) => t.id !== id))
       setError('')
-    } catch {
-      setError('Could not delete task.')
+    } catch (error) {
+      showError(error, 'Could not delete task.')
     }
   }
 

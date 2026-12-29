@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getCurrentUser, logout, type AuthUser } from './api'
 import AuthForm from './AuthForm'
 import TaskBoard from './TaskBoard'
@@ -7,7 +7,7 @@ import './App.css'
 type Session =
   | { status: 'checking' }
   | { status: 'unreachable' }
-  | { status: 'signed-out' }
+  | { status: 'signed-out'; notice?: string }
   | { status: 'signed-in'; user: AuthUser }
 
 function App() {
@@ -53,6 +53,22 @@ function App() {
       setSigningOut(false)
     }
   }
+
+  function signedIn(user: AuthUser) {
+    setSignOutError('')
+    setSession({ status: 'signed-in', user })
+  }
+
+  const expireSession = useCallback(
+    (notice: string) => {
+      // A late answer from an earlier session must not end this one.
+      setSession((current) =>
+        current === session ? { status: 'signed-out', notice } : current,
+      )
+    },
+    [session],
+  )
+
   return (
     <main className="app">
       <header>
@@ -72,9 +88,7 @@ function App() {
       )}
 
       {session.status === 'signed-out' && (
-        <AuthForm
-          onSignedIn={(user) => setSession({ status: 'signed-in', user })}
-        />
+        <AuthForm onSignedIn={signedIn} notice={session.notice} />
       )}
 
       {session.status === 'signed-in' && (
@@ -90,7 +104,7 @@ function App() {
           {signOutError && <p role="alert">{signOutError}</p>}
 
           {/* The key gives each user a fresh board. */}
-          <TaskBoard key={session.user.id} />
+          <TaskBoard key={session.user.id} onSessionExpired={expireSession} />
         </>
       )}
     </main>

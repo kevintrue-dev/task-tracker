@@ -197,3 +197,79 @@ describe('App sign out', () => {
     expect(screen.getByLabelText('Search tasks')).toHaveValue('')
   })
 })
+
+describe('App with an expired session', () => {
+  const notice = 'Your session expired. Please sign in again.'
+
+  async function openSignedIn() {
+    reply(200, { user })
+    reply(200, [task])
+    render(<App />)
+    await screen.findByText('Go to Dinner')
+  }
+
+  function press(name: string) {
+    fireEvent.click(screen.getByRole('button', { name }))
+  }
+
+  it('explains, removes the tasks and lets you sign in again', async () => {
+    await openSignedIn()
+
+    reply(401)
+    press('Delete')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(notice)
+    expect(screen.getByLabelText('Username')).toHaveFocus()
+    expect(screen.queryByText('Go to Dinner')).not.toBeInTheDocument()
+
+    reply(200, { user })
+    reply(200, [task])
+    await signIn()
+
+    expect(await screen.findByText('Go to Dinner')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('forgets an old sign-out error', async () => {
+    await openSignedIn()
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    press('Sign out')
+    await screen.findByText('Could not sign out. Please try again.')
+
+    reply(401)
+    press('Delete')
+    await screen.findByText(notice)
+    reply(200, { user })
+    reply(200, [task])
+    await signIn()
+
+    expect(await screen.findByText('Go to Dinner')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('ignores a late 401 from an earlier session', async () => {
+    await openSignedIn()
+    let answerLate!: (response: Response) => void
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerLate = resolve
+      }),
+    )
+    press('Delete')
+
+    reply(204)
+    press('Sign out')
+    reply(200, { user })
+    reply(200, [task])
+    await signIn()
+    await screen.findByText('Go to Dinner')
+
+    await act(async () => {
+      answerLate(new Response('{}', { status: 401 }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(screen.getByText('Go to Dinner')).toBeInTheDocument()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+  })
+})
