@@ -30,6 +30,7 @@ function TaskBoard({ onSessionExpired }: TaskBoardProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
   const [projectId, setProjectId] = useState(projects[0].id)
   const [priority, setPriority] = useState<Priority>('medium')
   const [dueDate, setDueDate] = useState('')
@@ -101,12 +102,14 @@ function TaskBoard({ onSessionExpired }: TaskBoardProps) {
     try {
       const task = await createTask({
         title: cleanTitle,
+        description: description.trim(),
         priority,
         projectId,
         dueDate,
       })
       setTasks((current) => [task, ...current])
       setTitle('')
+      setDescription('')
       setDueDate('')
       setError('')
     } catch (error) {
@@ -169,6 +172,12 @@ function TaskBoard({ onSessionExpired }: TaskBoardProps) {
           onChange={(e) => setTitle(e.target.value)}
           placeholder="New task title"
           aria-label="New task title"
+        />
+        <input
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Description (optional)"
+          aria-label="New task description"
         />
         <select
           value={projectId}

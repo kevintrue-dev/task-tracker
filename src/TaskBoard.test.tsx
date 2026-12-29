@@ -87,6 +87,25 @@ describe('TaskBoard', () => {
     expect(titleInput).toHaveValue('')
   })
 
+  it('adds a task with a description', async () => {
+    reply(200, [])
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
+    await screen.findByText('No tasks match those filters.')
+    const descriptionInput = screen.getByLabelText('New task description')
+
+    reply(201, { ...dinnerTask, description: 'Book a table' })
+    fireEvent.change(screen.getByLabelText('New task title'), {
+      target: { value: 'Go to Dinner' },
+    })
+    fireEvent.change(descriptionInput, { target: { value: ' Book a table ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+
+    expect(await screen.findByText('Book a table')).toBeInTheDocument()
+    const body = String(fetchMock.mock.calls[1][1]?.body)
+    expect(JSON.parse(body)).toMatchObject({ description: 'Book a table' })
+    expect(descriptionInput).toHaveValue('')
+  })
+
   it('keeps the typed title when adding fails', async () => {
     reply(200, [])
     render(<TaskBoard onSessionExpired={onSessionExpired} />)

@@ -139,6 +139,7 @@ describe('logout', () => {
 describe('task requests', () => {
   const newTask: NewTask = {
     title: 'Write tests',
+    description: '',
     priority: 'high',
     projectId: 'work',
     dueDate: '',
