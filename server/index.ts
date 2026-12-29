@@ -13,7 +13,10 @@ pool.on('error', (error) => {
   console.error('Lost an idle database connection:', error.message)
 })
 
-const app = createApp(pool, { basicAuth: getBasicAuthCredentials() })
+const app = createApp(pool, {
+  basicAuth: getBasicAuthCredentials(),
+  secureCookies: process.env.NODE_ENV === 'production',
+})
 
 async function checkDatabase() {
   const pending = await getPendingMigrations(pool)
