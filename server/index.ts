@@ -6,6 +6,13 @@ import { getBasicAuthCredentials } from './config.js'
 const port = Number(process.env.PORT ?? 3001)
 
 const pool = createPool(getDatabaseUrl())
+
+// Without this, losing an idle connection would crash the server.
+// The pool has already removed it and opens a new one when needed.
+pool.on('error', (error) => {
+  console.error('Lost an idle database connection:', error.message)
+})
+
 const app = createApp(pool, { basicAuth: getBasicAuthCredentials() })
 
 async function checkDatabase() {
