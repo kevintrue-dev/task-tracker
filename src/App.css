@@ -98,6 +98,33 @@ button {
   color: #777;
 }
 
+.auth-form {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+  margin: 24px 0;
+}
+
+.auth-form button {
+  margin-top: 8px;
+}
+
+.auth-form [role='alert'] {
+  margin: 8px 0 0;
+  color: #b00020;
+}
+
+/* The server's messages start with a small letter. */
+.auth-form [role='alert']::first-letter {
+  text-transform: uppercase;
+}
+
+.show-password {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 @media (max-width: 700px) {
   .stats {
     grid-template-columns: repeat(2, 1fr);
