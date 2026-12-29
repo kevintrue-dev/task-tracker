@@ -134,3 +134,66 @@ describe('App', () => {
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument()
   })
 })
+
+describe('App sign out', () => {
+  async function openSignedIn() {
+    reply(200, { user })
+    reply(200, [task])
+    render(<App />)
+    await screen.findByText('Go to Dinner')
+  }
+
+  function pressSignOut() {
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+  }
+
+  it('returns to the form and removes the tasks', async () => {
+    await openSignedIn()
+
+    reply(204)
+    pressSignOut()
+
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument()
+    expect(screen.queryByText('Go to Dinner')).not.toBeInTheDocument()
+    expect(screen.queryByText('kevin')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/logout', {
+      method: 'POST',
+    })
+  })
+
+  it('says so when signing out fails, and allows another try', async () => {
+    await openSignedIn()
+
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    pressSignOut()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not sign out. Please try again.',
+    )
+    expect(screen.getByText('Go to Dinner')).toBeInTheDocument()
+
+    reply(204)
+    pressSignOut()
+
+    expect(await screen.findByLabelText('Username')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('gives the next user a fresh board', async () => {
+    await openSignedIn()
+    fireEvent.change(screen.getByLabelText('Search tasks'), {
+      target: { value: 'dinner' },
+    })
+    reply(204)
+    pressSignOut()
+
+    reply(200, { user: { id: '2', username: 'sam' } })
+    reply(200, [{ ...task, id: '2', title: 'Water the plants' }])
+    await signIn()
+
+    expect(await screen.findByText('Water the plants')).toBeInTheDocument()
+    expect(screen.getByText('sam')).toBeInTheDocument()
+    expect(screen.queryByText('Go to Dinner')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Search tasks')).toHaveValue('')
+  })
+})

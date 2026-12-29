@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getCurrentUser, type AuthUser } from './api'
+import { getCurrentUser, logout, type AuthUser } from './api'
 import AuthForm from './AuthForm'
 import TaskBoard from './TaskBoard'
 import './App.css'
@@ -13,6 +13,8 @@ type Session =
 function App() {
   const [session, setSession] = useState<Session>({ status: 'checking' })
   const [attempt, setAttempt] = useState(1)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
 
   useEffect(() => {
     // Set when this check is replaced, so its late answer changes nothing.
@@ -39,6 +41,18 @@ function App() {
     setAttempt(attempt + 1)
   }
 
+  async function signOut() {
+    setSigningOut(true)
+    setSignOutError('')
+    try {
+      await logout()
+      setSession({ status: 'signed-out' })
+    } catch {
+      setSignOutError('Could not sign out. Please try again.')
+    } finally {
+      setSigningOut(false)
+    }
+  }
   return (
     <main className="app">
       <header>
@@ -65,9 +79,16 @@ function App() {
 
       {session.status === 'signed-in' && (
         <>
-          <p>
-            Signed in as <strong>{session.user.username}</strong>
-          </p>
+          <div className="session-bar">
+            <p>
+              Signed in as <strong>{session.user.username}</strong>
+            </p>
+            <button type="button" onClick={signOut} disabled={signingOut}>
+              Sign out
+            </button>
+          </div>
+          {signOutError && <p role="alert">{signOutError}</p>}
+
           {/* The key gives each user a fresh board. */}
           <TaskBoard key={session.user.id} />
         </>
