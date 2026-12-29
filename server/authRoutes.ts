@@ -28,6 +28,7 @@ export interface AuthRouteOptions {
   registrationMode: RegistrationMode
   maxAccounts: number
   maxFailedLogins: number
+  maxRegistrations: number
 }
 
 export function createAuthRoutes(
@@ -37,6 +38,7 @@ export function createAuthRoutes(
     registrationMode,
     maxAccounts,
     maxFailedLogins,
+    maxRegistrations,
   }: AuthRouteOptions,
 ): express.Router {
   const router = express.Router()
@@ -55,6 +57,15 @@ export function createAuthRoutes(
     // correctly don't use up each other's attempts.
     skipSuccessfulRequests: true,
     requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'too many attempts, try again later' },
+  })
+
+  // Every attempt counts here, including failed ones.
+  const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: maxRegistrations,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'too many attempts, try again later' },
@@ -90,7 +101,7 @@ export function createAuthRoutes(
     res.json({ user: getCurrentUser(req) })
   })
 
-  router.post('/register', async (req, res) => {
+  router.post('/register', registerLimiter, async (req, res) => {
     if (registrationMode === 'closed') {
       res.status(403).json({ error: 'registration is closed' })
       return

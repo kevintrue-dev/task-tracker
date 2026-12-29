@@ -36,6 +36,7 @@ export interface AppOptions {
   registrationMode?: RegistrationMode
   maxAccounts?: number
   maxFailedLogins?: number
+  maxRegistrations?: number
 }
 
 export function createApp(
@@ -46,6 +47,7 @@ export function createApp(
     registrationMode = 'closed',
     maxAccounts = 50,
     maxFailedLogins = 10,
+    maxRegistrations = 10,
   }: AppOptions = {},
 ): express.Express {
   const app = express()
@@ -72,6 +74,7 @@ export function createApp(
       registrationMode,
       maxAccounts,
       maxFailedLogins,
+      maxRegistrations,
     }),
   )
 

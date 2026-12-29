@@ -253,7 +253,10 @@ describe('POST /api/auth/login', () => {
 
 describe('POST /api/auth/register', () => {
   const password = 'correct horse battery staple'
-  const openApp = createApp(testPool, { registrationMode: 'open' })
+  const openApp = createApp(testPool, {
+    registrationMode: 'open',
+    maxRegistrations: 1000,
+  })
 
   function register(body?: object, target = openApp) {
     return request(target).post('/api/auth/register').send(body)
@@ -396,5 +399,23 @@ describe('POST /api/auth/register', () => {
 
     const { rows } = await testPool.query('SELECT token_hash FROM sessions')
     expect(rows).toHaveLength(1)
+  })
+
+  it('counts every attempt, then blocks the address', async () => {
+    const strictApp = createApp(testPool, {
+      registrationMode: 'open',
+      maxRegistrations: 3,
+    })
+    const account = { username: 'kevin', password }
+
+    expect((await register(account, strictApp)).status).toBe(201)
+    expect((await register(account, strictApp)).status).toBe(409)
+    expect((await register({}, strictApp)).status).toBe(400)
+
+    const blocked = await register({ username: 'someone', password }, strictApp)
+    expect(blocked.status).toBe(429)
+    expect(blocked.body).toEqual({
+      error: 'too many attempts, try again later',
+    })
   })
 })
