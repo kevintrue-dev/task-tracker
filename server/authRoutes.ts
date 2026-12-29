@@ -1,8 +1,9 @@
 import express, { type CookieOptions } from 'express'
 import type pg from 'pg'
 import { createRequireAuth, getCurrentUser } from './requireAuth.js'
-import { parseUsername } from './credentials.js'
-import { getDummyHash, verifyPassword } from './password.js'
+import type { RegistrationMode } from './config.js'
+import { isValidPassword, parseUsername } from './credentials.js'
+import { getDummyHash, hashPassword, verifyPassword } from './password.js'
 import {
   createSession,
   deleteExpiredSessions,
@@ -10,6 +11,7 @@ import {
   readSessionToken,
   sessionCookieName,
 } from './session.js'
+import { createAccount } from './account.js'
 
 // Matches the 7 days in createSession. Cookies measure it in milliseconds.
 const sessionLifetime = 7 * 24 * 60 * 60 * 1000
@@ -22,11 +24,13 @@ interface AccountRow {
 
 export interface AuthRouteOptions {
   secureCookies: boolean
+  registrationMode: RegistrationMode
+  maxAccounts: number
 }
 
 export function createAuthRoutes(
   pool: pg.Pool,
-  { secureCookies }: AuthRouteOptions,
+  { secureCookies, registrationMode, maxAccounts }: AuthRouteOptions,
 ): express.Router {
   const router = express.Router()
 
@@ -65,6 +69,53 @@ export function createAuthRoutes(
 
   router.get('/me', createRequireAuth(pool), (req, res) => {
     res.json({ user: getCurrentUser(req) })
+  })
+
+  router.post('/register', async (req, res) => {
+    if (registrationMode === 'closed') {
+      res.status(403).json({ error: 'registration is closed' })
+      return
+    }
+
+    const { username: typedUsername, password, website } = req.body ?? {}
+
+    const username = parseUsername(typedUsername)
+    if (!username) {
+      res.status(400).json({
+        error:
+          'username must be 3-30 letters, numbers, - or _, starting with a letter or number',
+      })
+      return
+    }
+    if (!isValidPassword(password)) {
+      res.status(400).json({ error: 'password must be 12-128 characters' })
+      return
+    }
+
+    // The form hides this field, so only a bot would fill it in.
+    if (website !== undefined && website !== '') {
+      res.status(400).json({ error: 'registration failed' })
+      return
+    }
+
+    const passwordHash = await hashPassword(password)
+    const result = await createAccount(pool, {
+      username,
+      passwordHash,
+      maxAccounts,
+    })
+
+    if (result.status === 'full') {
+      res.status(403).json({ error: 'registration is closed' })
+      return
+    }
+    if (result.status === 'taken') {
+      res.status(409).json({ error: 'username is taken' })
+      return
+    }
+
+    await finishSignIn(res, result.token)
+    res.status(201).json({ user: result.user })
   })
 
   router.post('/login', async (req, res) => {

@@ -12,6 +12,7 @@ import {
 import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
 import { apiErrorHandler, requireJson } from './http.js'
 import { createAuthRoutes } from './authRoutes.js'
+import type { RegistrationMode } from './config.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -32,11 +33,18 @@ function isUuid(value: string): boolean {
 export interface AppOptions {
   basicAuth?: BasicAuthCredentials
   secureCookies?: boolean
+  registrationMode?: RegistrationMode
+  maxAccounts?: number
 }
 
 export function createApp(
   pool: pg.Pool,
-  { basicAuth, secureCookies = true }: AppOptions = {},
+  {
+    basicAuth,
+    secureCookies = true,
+    registrationMode = 'closed',
+    maxAccounts = 50,
+  }: AppOptions = {},
 ): express.Express {
   const app = express()
 
@@ -55,7 +63,10 @@ export function createApp(
     }
   })
 
-  app.use('/api/auth', createAuthRoutes(pool, { secureCookies }))
+  app.use(
+    '/api/auth',
+    createAuthRoutes(pool, { secureCookies, registrationMode, maxAccounts }),
+  )
 
   app.get('/api/tasks', async (_req, res) => {
     const { rows } = await pool.query<TaskRow>(

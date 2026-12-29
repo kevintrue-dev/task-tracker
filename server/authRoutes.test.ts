@@ -220,3 +220,151 @@ describe('POST /api/auth/login', () => {
     logError.mockRestore()
   })
 })
+
+describe('POST /api/auth/register', () => {
+  const password = 'correct horse battery staple'
+  const openApp = createApp(testPool, { registrationMode: 'open' })
+
+  function register(body?: object, target = openApp) {
+    return request(target).post('/api/auth/register').send(body)
+  }
+
+  it('is closed unless it is opened on purpose', async () => {
+    const response = await register({ username: 'kevin', password }, app)
+
+    expect(response.status).toBe(403)
+    expect(response.body).toEqual({ error: 'registration is closed' })
+  })
+
+  it.each([
+    ['no body', undefined, 'username must be'],
+    ['a short username', { username: 'k', password }, 'username must be'],
+    ['a username that is not text', { username: 7, password }, 'username must'],
+    [
+      'a short password',
+      { username: 'kevin', password: 'too short' },
+      'password must be',
+    ],
+    [
+      'a filled-in hidden field',
+      { username: 'kevin', password, website: 'spam.example' },
+      'registration failed',
+    ],
+  ])('rejects %s and creates nothing', async (_name, body, error) => {
+    const response = await register(body)
+
+    expect(response.status).toBe(400)
+    expect(response.body.error).toContain(error)
+    expect(hashPassword).not.toHaveBeenCalled()
+
+    const { rows } = await testPool.query('SELECT id FROM users')
+    expect(rows).toEqual([])
+  })
+
+  it('creates the account and signs the user in', async () => {
+    const response = await register({ username: 'Kevin', password })
+
+    expect(response.status).toBe(201)
+    expect(response.body).toEqual({
+      user: { id: expect.any(String), username: 'kevin' },
+    })
+
+    const [cookie] = response.headers['set-cookie']
+    const me = await request(openApp)
+      .get('/api/auth/me')
+      .set('Cookie', cookie.split(';')[0])
+    expect(me.body).toEqual(response.body)
+
+    const { rows } = await testPool.query('SELECT password_hash FROM users')
+    expect(rows).toHaveLength(1)
+    expect(await verifyPassword(password, rows[0].password_hash)).toBe(true)
+  })
+
+  it('accepts the hidden field when it is empty', async () => {
+    const response = await register({
+      username: 'kevin',
+      password,
+      website: '',
+    })
+
+    expect(response.status).toBe(201)
+  })
+
+  it('refuses a username that is already taken', async () => {
+    await register({ username: 'kevin', password })
+
+    const response = await register({ username: 'KEVIN', password })
+
+    expect(response.status).toBe(409)
+    expect(response.body).toEqual({ error: 'username is taken' })
+    expect(response.headers).not.toHaveProperty('set-cookie')
+  })
+
+  it('gives a name to only one of two simultaneous requests', async () => {
+    const responses = await Promise.all([
+      register({ username: 'kevin', password }),
+      register({ username: 'kevin', password }),
+    ])
+
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409])
+  })
+
+  it('looks closed when every account is used', async () => {
+    const smallApp = createApp(testPool, {
+      registrationMode: 'open',
+      maxAccounts: 1,
+    })
+    await createTestUser('first')
+
+    const response = await register({ username: 'second', password }, smallApp)
+
+    expect(response.status).toBe(403)
+    expect(response.body).toEqual({ error: 'registration is closed' })
+  })
+
+  it('never goes over the limit with simultaneous requests', async () => {
+    const smallApp = createApp(testPool, {
+      registrationMode: 'open',
+      maxAccounts: 2,
+    })
+
+    const responses = await Promise.all(
+      ['one', 'two', 'three', 'four'].map((username) =>
+        register({ username, password }, smallApp),
+      ),
+    )
+
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 201, 403, 403])
+    const { rows } = await testPool.query('SELECT id FROM users')
+    expect(rows).toHaveLength(2)
+  })
+
+  it('saves no user when creating the session fails', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(createSession).mockRejectedValueOnce(new Error('oops'))
+
+    const response = await register({ username: 'kevin', password })
+
+    expect(response.status).toBe(500)
+    expect(logError).toHaveBeenCalledOnce()
+    logError.mockRestore()
+
+    const { rows } = await testPool.query('SELECT id FROM users')
+    expect(rows).toEqual([])
+  })
+
+  it('deletes expired sessions', async () => {
+    const oldUser = await createTestUser('old-user')
+    await createSession(testPool, oldUser.id)
+    await testPool.query(
+      `UPDATE sessions
+       SET created_at = now() - interval '8 days',
+           expires_at = now() - interval '1 day'`,
+    )
+
+    await register({ username: 'kevin', password })
+
+    const { rows } = await testPool.query('SELECT token_hash FROM sessions')
+    expect(rows).toHaveLength(1)
+  })
+})

@@ -1,7 +1,7 @@
 import { createApp } from './app.js'
 import { createPool, getDatabaseUrl } from './db.js'
 import { getPendingMigrations } from './migrate.js'
-import { getBasicAuthCredentials } from './config.js'
+import { getBasicAuthCredentials, getRegistrationMode } from './config.js'
 
 const port = Number(process.env.PORT ?? 3001)
 
@@ -16,6 +16,7 @@ pool.on('error', (error) => {
 const app = createApp(pool, {
   basicAuth: getBasicAuthCredentials(),
   secureCookies: process.env.NODE_ENV === 'production',
+  registrationMode: getRegistrationMode(),
 })
 
 async function checkDatabase() {
