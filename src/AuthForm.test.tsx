@@ -111,7 +111,7 @@ describe('AuthForm sign in', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(button).toBeDisabled()
-    expect(button).toHaveTextContent('Signing in…')
+    expect(button).toHaveTextContent('Please wait…')
   })
 
   it('hides the password unless asked to show it', () => {
@@ -138,5 +138,117 @@ describe('AuthForm sign in', () => {
       'autocomplete',
       'current-password',
     )
+  })
+})
+
+describe('AuthForm sign up', () => {
+  function openSignUp() {
+    render(<AuthForm onSignedIn={onSignedIn} />)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'New here? Create an account' }),
+    )
+  }
+
+  function pressCreate() {
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }))
+  }
+
+  it('creates the account and hands over the user', async () => {
+    reply(201, { user })
+    openSignUp()
+
+    fillIn('kevin', password)
+    pressCreate()
+
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith(user))
+    const [path, options] = fetchMock.mock.calls[0]
+    expect(path).toBe('/api/auth/register')
+    expect(options?.body).toBe(
+      JSON.stringify({ username: 'kevin', password, website: '' }),
+    )
+  })
+
+  it('sends the hidden field when a bot fills it in', async () => {
+    reply(400, { error: 'registration failed' })
+    openSignUp()
+    fillIn('spam-bot', password)
+
+    // Bots often set the value directly, without any typing events.
+    const website = screen.getByLabelText<HTMLInputElement>('Website')
+    website.value = 'spam.example'
+    pressCreate()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'registration failed',
+    )
+    const body = String(fetchMock.mock.calls[0][1]?.body)
+    expect(JSON.parse(body)).toMatchObject({ website: 'spam.example' })
+  })
+
+  it('keeps the hidden field away from people', () => {
+    openSignUp()
+
+    expect(screen.getByLabelText('Website')).toHaveAttribute('tabindex', '-1')
+    // Searching by role ignores anything hidden from screen readers.
+    expect(screen.queryByRole('textbox', { name: 'Website' })).toBeNull()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Already have an account? Sign in' }),
+    )
+    expect(screen.queryByLabelText('Website')).toBeNull()
+  })
+
+  it.each([
+    [409, 'username is taken', 'Username'],
+    [400, 'username must be 3-30 letters', 'Username'],
+    [400, 'password must be 12-128 characters', 'Password'],
+    [403, 'registration is closed', 'Password'],
+  ])('shows %i "%s" and focuses %s', async (status, error, field) => {
+    reply(status, { error })
+    openSignUp()
+
+    fillIn('kevin', password)
+    pressCreate()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(error)
+    expect(screen.getByLabelText(field)).toHaveFocus()
+    expect(onSignedIn).not.toHaveBeenCalled()
+  })
+
+  it('starts fresh when switching, but keeps the username', async () => {
+    reply(401, { error: 'invalid username or password' })
+    render(<AuthForm onSignedIn={onSignedIn} />)
+    fillIn('kevin', password)
+    fireEvent.click(screen.getByLabelText('Show password'))
+    pressSignIn()
+    await screen.findByRole('alert')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'New here? Create an account' }),
+    )
+
+    expect(
+      screen.getByRole('heading', { name: 'Create an account' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Username')).toHaveValue('kevin')
+    expect(screen.getByLabelText('Username')).toHaveFocus()
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Password')).toHaveAttribute(
+      'type',
+      'password',
+    )
+    expect(screen.getByLabelText('Show password')).not.toBeChecked()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('explains the rules and asks for a new password', () => {
+    openSignUp()
+
+    expect(screen.getByLabelText('Username')).toHaveAccessibleDescription(
+      '3-30 letters, numbers, - or _',
+    )
+    const passwordInput = screen.getByLabelText('Password')
+    expect(passwordInput).toHaveAccessibleDescription(/At least 12 characters/)
+    expect(passwordInput).toHaveAttribute('autocomplete', 'new-password')
   })
 })

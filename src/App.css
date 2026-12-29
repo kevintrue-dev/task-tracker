@@ -125,6 +125,22 @@ button {
   align-items: center;
 }
 
+.auth-form small {
+  color: #666;
+}
+
+.auth-form .switch-mode {
+  border: none;
+  background: none;
+  text-decoration: underline;
+}
+
+/* Off the screen, not display: none, because some bots skip hidden fields. */
+.website-field {
+  position: absolute;
+  left: -9999px;
+}
+
 @media (max-width: 700px) {
   .stats {
     grid-template-columns: repeat(2, 1fr);
