@@ -1,6 +1,15 @@
 import pg from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { createApp } from './app.js'
 import { seedIfEmpty } from './dev/seed.js'
 import { runMigrations } from './migrate.js'
@@ -120,6 +129,46 @@ describe('request content type', () => {
     const response = await request(app).post('/').type('text/plain').send('hi')
 
     expect(response.status).toBe(404)
+  })
+})
+
+describe('API errors', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('returns 400 for broken JSON without logging it', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const response = await request(app)
+      .post('/api/tasks')
+      .set('Content-Type', 'application/json')
+      .send('{"password":"secret')
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'invalid request' })
+    expect(logError).not.toHaveBeenCalled()
+  })
+
+  it('returns 413 when the body is too large', async () => {
+    const response = await request(app)
+      .post('/api/tasks')
+      .send({ title: 'a'.repeat(200_000) })
+
+    expect(response.status).toBe(413)
+    expect(response.body).toEqual({ error: 'request body is too large' })
+  })
+
+  it('logs a server error but hides the details', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const closedPool = new pg.Pool()
+    await closedPool.end()
+
+    const response = await request(createApp(closedPool)).get('/api/tasks')
+
+    expect(response.status).toBe(500)
+    expect(response.body).toEqual({ error: 'internal server error' })
+    expect(logError).toHaveBeenCalledOnce()
   })
 })
 

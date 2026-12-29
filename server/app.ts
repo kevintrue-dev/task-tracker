@@ -10,7 +10,7 @@ import {
   type TaskRow,
 } from './db.js'
 import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
-import { requireJson } from './http.js'
+import { apiErrorHandler, requireJson } from './http.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -186,6 +186,7 @@ export function createApp(
     return res.status(204).send()
   })
 
+  app.use('/api', apiErrorHandler)
   app.use(express.static(distPath))
   app.get(/^(?!\/api).*/, (_req, res) => {
     res.sendFile(path.join(distPath, 'index.html'))
