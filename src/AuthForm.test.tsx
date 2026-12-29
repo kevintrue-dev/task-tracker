@@ -252,3 +252,27 @@ describe('AuthForm sign up', () => {
     expect(passwordInput).toHaveAttribute('autocomplete', 'new-password')
   })
 })
+
+describe('AuthForm notice', () => {
+  const notice = 'Your session expired. Please sign in again.'
+
+  it('opens with the notice and focuses the username', () => {
+    render(<AuthForm onSignedIn={onSignedIn} notice={notice} />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(notice)
+    expect(screen.getByLabelText('Username')).toHaveFocus()
+  })
+
+  it('replaces the notice when signing in fails', async () => {
+    reply(401, { error: 'invalid username or password' })
+    render(<AuthForm onSignedIn={onSignedIn} notice={notice} />)
+
+    fillIn('kevin', password)
+    pressSignIn()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'invalid username or password',
+    )
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+  })
+})

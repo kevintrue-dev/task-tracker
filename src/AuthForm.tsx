@@ -3,14 +3,16 @@ import { ApiError, login, register, type AuthUser } from './api'
 
 interface AuthFormProps {
   onSignedIn: (user: AuthUser) => void
+  // Shown when the form opens, such as "Your session expired."
+  notice?: string
 }
 
-function AuthForm({ onSignedIn }: AuthFormProps) {
+function AuthForm({ onSignedIn, notice = '' }: AuthFormProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(notice)
   const [sending, setSending] = useState(false)
   const usernameInput = useRef<HTMLInputElement>(null)
   const passwordInput = useRef<HTMLInputElement>(null)
@@ -73,6 +75,7 @@ function AuthForm({ onSignedIn }: AuthFormProps) {
         spellCheck={false}
         aria-describedby={isRegister ? 'username-hint' : undefined}
         ref={usernameInput}
+        autoFocus={notice !== ''}
         required
       />
       {isRegister && (
