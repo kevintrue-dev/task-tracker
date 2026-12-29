@@ -177,6 +177,19 @@ describe('API errors', () => {
   })
 })
 
+describe('unknown API addresses', () => {
+  it.each([
+    ['get', '/api/nope'],
+    ['post', '/api/nope'],
+    ['get', '/api/auth/nope'],
+  ] as const)('answers %s %s with a JSON 404', async (method, url) => {
+    const response = await request(app)[method](url)
+
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'not found' })
+  })
+})
+
 describe('signing in for tasks', () => {
   const taskUrl = '/api/tasks/00000000-0000-4000-8000-000000000000'
 
