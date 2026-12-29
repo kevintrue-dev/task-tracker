@@ -3,6 +3,7 @@ services:
     build: .
     container_name: task-tracker-app
     environment:
+      NODE_ENV: development
       PORT: 3001
       DATABASE_URL: postgres://tasktracker:tasktracker@db:5432/tasktracker
     ports:
@@ -53,7 +54,11 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -h localhost -U tasktracker -d tasktracker_test']
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -h localhost -U tasktracker -d tasktracker_test',
+        ]
       interval: 2s
       timeout: 5s
       retries: 15
