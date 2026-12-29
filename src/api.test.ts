@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getCurrentUser, login, logout, register } from './api'
+import {
+  createTask,
+  deleteTask,
+  getCurrentUser,
+  getTasks,
+  login,
+  logout,
+  register,
+  SessionExpiredError,
+  updateTaskStatus,
+  type NewTask,
+  type Task,
+} from './api'
 
 const user = { id: '1', username: 'kevin' }
 const credentials = {
@@ -120,6 +132,85 @@ describe('logout', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/logout', {
       method: 'POST',
+    })
+  })
+})
+
+describe('task requests', () => {
+  const newTask: NewTask = {
+    title: 'Write tests',
+    priority: 'high',
+    projectId: 'work',
+    dueDate: '',
+  }
+  const task: Task = {
+    ...newTask,
+    id: '1',
+    description: '',
+    status: 'todo',
+    tags: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    completedAt: null,
+  }
+
+  it('loads the tasks', async () => {
+    reply(200, [task])
+
+    expect(await getTasks()).toEqual([task])
+    expect(fetchMock).toHaveBeenCalledWith('/api/tasks', { method: 'GET' })
+  })
+
+  it('creates a task', async () => {
+    reply(201, task)
+
+    expect(await createTask(newTask)).toEqual(task)
+    expect(fetchMock).toHaveBeenCalledWith('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newTask),
+    })
+  })
+
+  it('changes only the status', async () => {
+    const done: Task = { ...task, status: 'done' }
+    reply(200, done)
+
+    expect(await updateTaskStatus('1', 'done')).toEqual(done)
+    expect(fetchMock).toHaveBeenCalledWith('/api/tasks/1', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    })
+  })
+
+  it('deletes a task', async () => {
+    reply(204)
+
+    await deleteTask('1')
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/tasks/1', {
+      method: 'DELETE',
+    })
+  })
+
+  it.each([
+    ['getTasks', () => getTasks()],
+    ['createTask', () => createTask(newTask)],
+    ['updateTaskStatus', () => updateTaskStatus('1', 'done')],
+    ['deleteTask', () => deleteTask('1')],
+  ])('%s reports an expired session', async (_name, sendRequest) => {
+    reply(401, { error: 'not authenticated' })
+
+    await expect(sendRequest()).rejects.toBeInstanceOf(SessionExpiredError)
+  })
+
+  it('does not blame the session for other errors', async () => {
+    reply(404, { error: 'task not found' })
+
+    await expect(deleteTask('1')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+      message: 'task not found',
     })
   })
 })

@@ -1,3 +1,26 @@
+export type Status = 'todo' | 'in-progress' | 'done'
+export type Priority = 'low' | 'medium' | 'high'
+
+export interface Task {
+  id: string
+  title: string
+  description: string
+  status: Status
+  priority: Priority
+  projectId: string
+  dueDate: string
+  tags: string[]
+  createdAt: string
+  completedAt: string | null
+}
+
+export interface NewTask {
+  title: string
+  priority: Priority
+  projectId: string
+  dueDate: string
+}
+
 export interface AuthUser {
   id: string
   username: string
@@ -22,6 +45,14 @@ export class ApiError extends Error {
     super(message)
     this.name = 'ApiError'
     this.status = status
+  }
+}
+
+// A signed-in request was refused, so the session has ended.
+export class SessionExpiredError extends Error {
+  constructor() {
+    super('Your session expired. Please sign in again.')
+    this.name = 'SessionExpiredError'
   }
 }
 
@@ -87,4 +118,43 @@ export async function register(registration: Registration): Promise<AuthUser> {
 
 export async function logout(): Promise<void> {
   await send('POST', '/api/auth/logout')
+}
+
+// For requests that need a session. Login must not use this, because there
+// a 401 means the username or password was wrong.
+async function sendSignedIn(
+  method: string,
+  path: string,
+  body?: object,
+): Promise<Response> {
+  try {
+    return await send(method, path, body)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      throw new SessionExpiredError()
+    }
+    throw error
+  }
+}
+
+export async function getTasks(): Promise<Task[]> {
+  const response = await sendSignedIn('GET', '/api/tasks')
+  return (await response.json()) as Task[]
+}
+
+export async function createTask(task: NewTask): Promise<Task> {
+  const response = await sendSignedIn('POST', '/api/tasks', task)
+  return (await response.json()) as Task
+}
+
+export async function updateTaskStatus(
+  id: string,
+  status: Status,
+): Promise<Task> {
+  const response = await sendSignedIn('PATCH', `/api/tasks/${id}`, { status })
+  return (await response.json()) as Task
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  await sendSignedIn('DELETE', `/api/tasks/${id}`)
 }
