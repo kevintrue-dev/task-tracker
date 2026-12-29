@@ -221,6 +221,10 @@ export function createApp(
     }
     return res.status(204).send()
   })
+  // Reached only when no API route above answered.
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'not found' })
+  })
 
   app.use('/api', apiErrorHandler)
   app.use(express.static(distPath))
