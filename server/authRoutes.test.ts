@@ -23,7 +23,7 @@ import { resetDatabase, testPool } from './test/testDb.js'
 vi.mock('./password.js', { spy: true })
 vi.mock('./session.js', { spy: true })
 
-const app = createApp(testPool)
+const app = createApp(testPool, { maxFailedLogins: 1000 })
 
 beforeAll(async () => {
   await runMigrations(testPool)
@@ -127,8 +127,8 @@ describe('POST /api/auth/login', () => {
     user = await createTestUser('kevin', await hashPassword(password))
   })
 
-  function login(body?: object) {
-    return request(app).post('/api/auth/login').send(body)
+  function login(body?: object, target = app) {
+    return request(target).post('/api/auth/login').send(body)
   }
 
   it('signs in and sets a protected cookie that works', async () => {
@@ -218,6 +218,36 @@ describe('POST /api/auth/login', () => {
     expect(response.status).toBe(200)
     expect(logError).toHaveBeenCalledOnce()
     logError.mockRestore()
+  })
+
+  it('blocks an address after too many wrong passwords', async () => {
+    const strictApp = createApp(testPool, { maxFailedLogins: 2 })
+    const wrong = { username: 'kevin', password: 'wrong password here' }
+
+    expect((await login(wrong, strictApp)).status).toBe(401)
+    expect((await login(wrong, strictApp)).status).toBe(401)
+
+    const blocked = await login(wrong, strictApp)
+    expect(blocked.status).toBe(429)
+    expect(blocked.body).toEqual({
+      error: 'too many attempts, try again later',
+    })
+
+    // Even the right password has to wait now.
+    const correct = await login({ username: 'kevin', password }, strictApp)
+    expect(correct.status).toBe(429)
+  })
+
+  it('does not count successful logins or incomplete requests', async () => {
+    const strictApp = createApp(testPool, { maxFailedLogins: 2 })
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const success = await login({ username: 'kevin', password }, strictApp)
+      expect(success.status).toBe(200)
+
+      const incomplete = await login({}, strictApp)
+      expect(incomplete.status).toBe(400)
+    }
   })
 })
 

@@ -35,6 +35,7 @@ export interface AppOptions {
   secureCookies?: boolean
   registrationMode?: RegistrationMode
   maxAccounts?: number
+  maxFailedLogins?: number
 }
 
 export function createApp(
@@ -44,6 +45,7 @@ export function createApp(
     secureCookies = true,
     registrationMode = 'closed',
     maxAccounts = 50,
+    maxFailedLogins = 10,
   }: AppOptions = {},
 ): express.Express {
   const app = express()
@@ -65,7 +67,12 @@ export function createApp(
 
   app.use(
     '/api/auth',
-    createAuthRoutes(pool, { secureCookies, registrationMode, maxAccounts }),
+    createAuthRoutes(pool, {
+      secureCookies,
+      registrationMode,
+      maxAccounts,
+      maxFailedLogins,
+    }),
   )
 
   app.get('/api/tasks', async (_req, res) => {

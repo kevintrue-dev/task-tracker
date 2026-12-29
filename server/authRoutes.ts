@@ -1,5 +1,6 @@
 import express, { type CookieOptions } from 'express'
 import type pg from 'pg'
+import { rateLimit } from 'express-rate-limit'
 import { createRequireAuth, getCurrentUser } from './requireAuth.js'
 import type { RegistrationMode } from './config.js'
 import { isValidPassword, parseUsername } from './credentials.js'
@@ -26,11 +27,17 @@ export interface AuthRouteOptions {
   secureCookies: boolean
   registrationMode: RegistrationMode
   maxAccounts: number
+  maxFailedLogins: number
 }
 
 export function createAuthRoutes(
   pool: pg.Pool,
-  { secureCookies, registrationMode, maxAccounts }: AuthRouteOptions,
+  {
+    secureCookies,
+    registrationMode,
+    maxAccounts,
+    maxFailedLogins,
+  }: AuthRouteOptions,
 ): express.Router {
   const router = express.Router()
 
@@ -40,6 +47,18 @@ export function createAuthRoutes(
     secure: secureCookies,
     path: '/',
   }
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: maxFailedLogins,
+    // Only wrong passwords count, so people sharing an address who sign in
+    // correctly don't use up each other's attempts.
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'too many attempts, try again later' },
+  })
 
   async function finishSignIn(
     res: express.Response,
@@ -118,7 +137,7 @@ export function createAuthRoutes(
     res.status(201).json({ user: result.user })
   })
 
-  router.post('/login', async (req, res) => {
+  router.post('/login', loginLimiter, async (req, res) => {
     const { username: typedUsername, password } = req.body ?? {}
 
     if (typeof typedUsername !== 'string' || typeof password !== 'string') {
