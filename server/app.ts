@@ -13,6 +13,7 @@ import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
 import { apiErrorHandler, requireJson } from './http.js'
 import { createAuthRoutes } from './authRoutes.js'
 import type { RegistrationMode } from './config.js'
+import { createRequireAuth } from './requireAuth.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -84,6 +85,9 @@ export function createApp(
       maxRegistrations,
     }),
   )
+
+  // Everything under /api/tasks needs a signed-in user.
+  app.use('/api/tasks', createRequireAuth(pool))
 
   app.get('/api/tasks', async (_req, res) => {
     const { rows } = await pool.query<TaskRow>(
