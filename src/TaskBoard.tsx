@@ -1,24 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-
-type Status = 'todo' | 'in-progress' | 'done'
-type Priority = 'low' | 'medium' | 'high'
+import {
+  createTask,
+  deleteTask,
+  getTasks,
+  updateTaskStatus,
+  type Priority,
+  type Status,
+  type Task,
+} from './api'
 
 interface Project {
   id: string
   name: string
-}
-
-interface Task {
-  id: string
-  title: string
-  description: string
-  status: Status
-  priority: Priority
-  projectId: string
-  dueDate: string
-  tags: string[]
-  createdAt: string
-  completedAt: string | null
 }
 
 const projects: Project[] = [
@@ -42,11 +35,7 @@ function TaskBoard() {
   const today = new Date().toISOString().slice(0, 10)
 
   useEffect(() => {
-    fetch('/api/tasks')
-      .then((response) => {
-        if (!response.ok) throw new Error(`API returned ${response.status}`)
-        return response.json() as Promise<Task[]>
-      })
+    getTasks()
       .then(setTasks)
       .catch(() =>
         setError('Could not load tasks. Is the API running on port 3001?'),
@@ -92,42 +81,40 @@ function TaskBoard() {
     const cleanTitle = title.trim()
     if (!cleanTitle) return
 
-    const response = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: cleanTitle, priority, projectId, dueDate }),
-    })
-    if (!response.ok) {
+    try {
+      const task = await createTask({
+        title: cleanTitle,
+        priority,
+        projectId,
+        dueDate,
+      })
+      setTasks((current) => [task, ...current])
+      setTitle('')
+      setDueDate('')
+      setError('')
+    } catch {
       setError('Could not add task.')
-      return
     }
-    const task = (await response.json()) as Task
-    setTasks((current) => [task, ...current])
-    setTitle('')
-    setDueDate('')
   }
 
   async function setStatus(id: string, status: Status) {
-    const response = await fetch(`/api/tasks/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    })
-    if (!response.ok) {
+    try {
+      const updated = await updateTaskStatus(id, status)
+      setTasks((current) => current.map((t) => (t.id === id ? updated : t)))
+      setError('')
+    } catch {
       setError('Could not update task.')
-      return
     }
-    const updated = (await response.json()) as Task
-    setTasks((current) => current.map((t) => (t.id === id ? updated : t)))
   }
 
-  async function deleteTask(id: string) {
-    const response = await fetch(`/api/tasks/${id}`, { method: 'DELETE' })
-    if (!response.ok) {
+  async function removeTask(id: string) {
+    try {
+      await deleteTask(id)
+      setTasks((current) => current.filter((t) => t.id !== id))
+      setError('')
+    } catch {
       setError('Could not delete task.')
-      return
     }
-    setTasks((current) => current.filter((t) => t.id !== id))
   }
 
   function projectName(id: string) {
@@ -250,7 +237,7 @@ function TaskBoard() {
               <option value="in-progress">In progress</option>
               <option value="done">Done</option>
             </select>
-            <button type="button" onClick={() => deleteTask(task.id)}>
+            <button type="button" onClick={() => removeTask(task.id)}>
               Delete
             </button>
           </li>
