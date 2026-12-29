@@ -37,6 +37,7 @@ export interface AppOptions {
   maxAccounts?: number
   maxFailedLogins?: number
   maxRegistrations?: number
+  trustProxyHops?: number
 }
 
 export function createApp(
@@ -48,9 +49,15 @@ export function createApp(
     maxAccounts = 50,
     maxFailedLogins = 10,
     maxRegistrations = 10,
+    trustProxyHops = 0,
   }: AppOptions = {},
 ): express.Express {
   const app = express()
+
+  // Left unset at 0, so the rate limiter warns us if a proxy shows up.
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops)
+  }
 
   if (basicAuth) {
     app.use(createBasicAuth(basicAuth))

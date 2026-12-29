@@ -249,6 +249,36 @@ describe('POST /api/auth/login', () => {
       expect(incomplete.status).toBe(400)
     }
   })
+
+  it('counts each visitor separately behind a trusted proxy', async () => {
+    const proxiedApp = createApp(testPool, {
+      maxFailedLogins: 1,
+      trustProxyHops: 1,
+    })
+    const wrong = { username: 'kevin', password: 'wrong password here' }
+    const guessFrom = (forwardedFor: string) =>
+      login(wrong, proxiedApp).set('X-Forwarded-For', forwardedFor)
+
+    expect((await guessFrom('203.0.113.1')).status).toBe(401)
+    expect((await guessFrom('203.0.113.1')).status).toBe(429)
+    expect((await guessFrom('203.0.113.2')).status).toBe(401)
+
+    // The proxy adds the real address last, so a fake one in front is ignored.
+    const faked = await guessFrom('198.51.100.9, 203.0.113.1')
+    expect(faked.status).toBe(429)
+  })
+
+  it('ignores claimed addresses when no proxy is trusted', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const directApp = createApp(testPool, { maxFailedLogins: 1 })
+    const wrong = { username: 'kevin', password: 'wrong password here' }
+    const guessFrom = (forwardedFor: string) =>
+      login(wrong, directApp).set('X-Forwarded-For', forwardedFor)
+
+    expect((await guessFrom('203.0.113.1')).status).toBe(401)
+    expect((await guessFrom('203.0.113.2')).status).toBe(429)
+    logError.mockRestore()
+  })
 })
 
 describe('POST /api/auth/register', () => {
