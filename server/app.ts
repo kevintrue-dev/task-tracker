@@ -1,4 +1,3 @@
-import cors from 'cors'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -11,6 +10,7 @@ import {
   type TaskRow,
 } from './db.js'
 import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
+import { requireJson } from './http.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -42,8 +42,7 @@ export function createApp(
     app.use(createBasicAuth(basicAuth))
   }
 
-  app.use(cors())
-  app.use(express.json())
+  app.use('/api', requireJson, express.json())
 
   app.get('/api/health', async (_req, res) => {
     try {

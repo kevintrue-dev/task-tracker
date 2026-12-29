@@ -69,6 +69,60 @@ describe('Basic Auth', () => {
   })
 })
 
+describe('requests from other websites', () => {
+  const origin = 'https://other-site.example'
+
+  it('does not let another site read responses', async () => {
+    const response = await request(app).get('/api/health').set('Origin', origin)
+
+    expect(response.status).toBe(200)
+    expect(response.headers).not.toHaveProperty('access-control-allow-origin')
+  })
+
+  it('does not give another site permission to send JSON', async () => {
+    const response = await request(app)
+      .options('/api/tasks')
+      .set('Origin', origin)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type')
+
+    expect(response.headers).not.toHaveProperty('access-control-allow-origin')
+    expect(response.headers).not.toHaveProperty('access-control-allow-headers')
+  })
+})
+
+describe('request content type', () => {
+  it.each([
+    ['form', 'title=Sneaky'],
+    ['text/plain', '{"title":"Sneaky"}'],
+  ])('rejects %s and saves nothing', async (type, body) => {
+    const response = await request(app).post('/api/tasks').type(type).send(body)
+
+    expect(response.status).toBe(415)
+    expect(response.body).toEqual({
+      error: 'Content-Type must be application/json',
+    })
+
+    const { rows } = await testPool.query('SELECT id FROM tasks')
+    expect(rows).toEqual([])
+  })
+
+  it('accepts JSON with a charset', async () => {
+    const response = await request(app)
+      .post('/api/tasks')
+      .set('Content-Type', 'application/json; charset=utf-8')
+      .send('{"title":"Write tests"}')
+
+    expect(response.status).toBe(201)
+  })
+
+  it('applies only to the API', async () => {
+    const response = await request(app).post('/').type('text/plain').send('hi')
+
+    expect(response.status).toBe(404)
+  })
+})
+
 describe('GET /api/tasks', () => {
   it('returns an empty list when there are no tasks', async () => {
     const response = await request(app).get('/api/tasks')
