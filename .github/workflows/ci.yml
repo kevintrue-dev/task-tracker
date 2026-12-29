@@ -22,7 +22,7 @@ jobs:
           POSTGRES_PASSWORD: tasktracker
           POSTGRES_DB: tasktracker_test
         ports:
-          - "5433:5432"
+          - '5433:5432'
         options: >-
           --health-cmd "pg_isready -h localhost -U tasktracker -d tasktracker_test"
           --health-interval 2s
@@ -49,6 +49,17 @@ jobs:
         run: |
           docker build -t task-tracker:ci .
           docker run --rm --network host -e DATABASE_URL=postgres://tasktracker:tasktracker@localhost:5433/tasktracker_test task-tracker:ci node dist-server/migrate-cli.js
+
+      - name: Check password hashing in the Docker image
+        run: |
+          docker run --rm task-tracker:ci node --input-type=module -e '
+            import { hashPassword, verifyPassword } from "./dist-server/password.js"
+            const stored = await hashPassword("ci test password")
+            const right = await verifyPassword("ci test password", stored)
+            const wrong = await verifyPassword("a wrong password", stored)
+            if (!right || wrong) throw new Error("Password check failed")
+            console.log("Password hashing works in Docker")
+          '
 
       - name: Test
         run: npm test
