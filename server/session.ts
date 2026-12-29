@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type pg from 'pg'
+import { parseCookie } from 'cookie'
 
 // Anything that can run a query: the pool, or one client in a transaction.
 type Database = Pick<pg.Pool, 'query'>
@@ -7,6 +8,16 @@ type Database = Pick<pg.Pool, 'query'>
 export interface AuthUser {
   id: string
   username: string
+}
+
+export const sessionCookieName = 'session'
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+export function readSessionToken(
+  cookieHeader: string | undefined,
+): string | undefined {
+  const token = parseCookie(cookieHeader ?? '')[sessionCookieName]
+  return token !== undefined && tokenPattern.test(token) ? token : undefined
 }
 
 function hashToken(token: string): Buffer {
