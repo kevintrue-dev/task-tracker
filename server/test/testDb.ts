@@ -15,7 +15,7 @@ if (!databaseName.endsWith('_test')) {
 export const testPool = createPool(testDatabaseUrl)
 
 export async function resetDatabase(): Promise<void> {
-  await testPool.query('TRUNCATE tasks')
+  await testPool.query('TRUNCATE tasks, users, sessions')
 }
 
 export async function createEmptyDatabase() {
