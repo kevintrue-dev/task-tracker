@@ -15,7 +15,7 @@ if (!databaseName.endsWith('_test')) {
 export const testPool = createPool(testDatabaseUrl)
 
 export async function resetDatabase(): Promise<void> {
-  await testPool.query('TRUNCATE tasks')
+  await testPool.query('TRUNCATE tasks, users, sessions')
 }
 
 export async function createEmptyDatabase() {
@@ -26,7 +26,15 @@ export async function createEmptyDatabase() {
   url.pathname = `/${name}`
   const pool = createPool(url.toString())
 
+  // pool.end() can finish before its connections have fully closed, so
+  // DROP DATABASE may still disconnect one. That is only expected here.
+  let dropping = false
+  pool.on('error', (error) => {
+    if (!dropping) throw error
+  })
+
   async function drop(): Promise<void> {
+    dropping = true
     await pool.end()
     // FORCE disconnects anything still using this database.
     await testPool.query(`DROP DATABASE ${name} WITH (FORCE)`)

@@ -1,13 +1,28 @@
 import { createApp } from './app.js'
 import { createPool, getDatabaseUrl } from './db.js'
 import { getPendingMigrations } from './migrate.js'
-import { getBasicAuthCredentials } from './config.js'
+import {
+  getBasicAuthCredentials,
+  getRegistrationMode,
+  getTrustProxyHops,
+} from './config.js'
 
 const port = Number(process.env.PORT ?? 3001)
 
 const pool = createPool(getDatabaseUrl())
-const credentials = getBasicAuthCredentials()
-const app = createApp(pool, credentials)
+
+// Without this, losing an idle connection would crash the server.
+// The pool has already removed it and opens a new one when needed.
+pool.on('error', (error) => {
+  console.error('Lost an idle database connection:', error.message)
+})
+
+const app = createApp(pool, {
+  basicAuth: getBasicAuthCredentials(),
+  secureCookies: process.env.NODE_ENV === 'production',
+  registrationMode: getRegistrationMode(),
+  trustProxyHops: getTrustProxyHops(),
+})
 
 async function checkDatabase() {
   const pending = await getPendingMigrations(pool)

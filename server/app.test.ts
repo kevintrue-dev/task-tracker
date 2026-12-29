@@ -1,12 +1,23 @@
 import pg from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { createApp } from './app.js'
 import { seedIfEmpty } from './dev/seed.js'
 import { runMigrations } from './migrate.js'
+import { createSignedInAgent } from './test/auth.js'
 import { resetDatabase, testPool } from './test/testDb.js'
 
 const app = createApp(testPool)
+let api: Awaited<ReturnType<typeof createSignedInAgent>>
 
 beforeAll(async () => {
   await runMigrations(testPool)
@@ -14,6 +25,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await resetDatabase()
+  api = await createSignedInAgent(app)
 })
 
 afterAll(async () => {
@@ -22,7 +34,7 @@ afterAll(async () => {
 
 describe('GET /api/health', () => {
   it('returns 200 when the database is connected', async () => {
-    const response = await request(app).get('/api/health')
+    const response = await api.get('/api/health')
 
     expect(response.status).toBe(200)
     expect(response.body).toEqual({ ok: true, database: 'connected' })
@@ -46,9 +58,178 @@ describe('GET /api/health', () => {
   })
 })
 
+describe('Basic Auth', () => {
+  const credentials = { username: 'kevin', password: 'test basic password' }
+  const protectedApp = createApp(testPool, { basicAuth: credentials })
+
+  it.each(['/', '/api/health', '/api/tasks'])(
+    'blocks %s without credentials',
+    async (url) => {
+      const response = await request(protectedApp).get(url)
+
+      expect(response.status).toBe(401)
+      expect(response.headers['www-authenticate']).toContain('Basic')
+    },
+  )
+
+  it('lets the correct credentials through', async () => {
+    const response = await request(protectedApp)
+      .get('/api/health')
+      .auth(credentials.username, credentials.password)
+
+    expect(response.status).toBe(200)
+  })
+})
+
+describe('requests from other websites', () => {
+  const origin = 'https://other-site.example'
+
+  it('does not let another site read responses', async () => {
+    const response = await api.get('/api/health').set('Origin', origin)
+
+    expect(response.status).toBe(200)
+    expect(response.headers).not.toHaveProperty('access-control-allow-origin')
+  })
+
+  it('does not give another site permission to send JSON', async () => {
+    const response = await api
+      .options('/api/tasks')
+      .set('Origin', origin)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type')
+
+    expect(response.headers).not.toHaveProperty('access-control-allow-origin')
+    expect(response.headers).not.toHaveProperty('access-control-allow-headers')
+  })
+})
+
+describe('request content type', () => {
+  it.each([
+    ['form', 'title=Sneaky'],
+    ['text/plain', '{"title":"Sneaky"}'],
+  ])('rejects %s and saves nothing', async (type, body) => {
+    const response = await api.post('/api/tasks').type(type).send(body)
+
+    expect(response.status).toBe(415)
+    expect(response.body).toEqual({
+      error: 'Content-Type must be application/json',
+    })
+
+    const { rows } = await testPool.query('SELECT id FROM tasks')
+    expect(rows).toEqual([])
+  })
+
+  it('accepts JSON with a charset', async () => {
+    const response = await api
+      .post('/api/tasks')
+      .set('Content-Type', 'application/json; charset=utf-8')
+      .send('{"title":"Write tests"}')
+
+    expect(response.status).toBe(201)
+  })
+
+  it('applies only to the API', async () => {
+    const response = await api.post('/').type('text/plain').send('hi')
+
+    expect(response.status).toBe(404)
+  })
+})
+
+describe('API errors', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('returns 400 for broken JSON without logging it', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const response = await api
+      .post('/api/tasks')
+      .set('Content-Type', 'application/json')
+      .send('{"password":"secret')
+
+    expect(response.status).toBe(400)
+    expect(response.body).toEqual({ error: 'invalid request' })
+    expect(logError).not.toHaveBeenCalled()
+  })
+
+  it('returns 413 when the body is too large', async () => {
+    const response = await api
+      .post('/api/tasks')
+      .send({ title: 'a'.repeat(200_000) })
+
+    expect(response.status).toBe(413)
+    expect(response.body).toEqual({ error: 'request body is too large' })
+  })
+
+  it('logs a server error but hides the details', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const closedPool = new pg.Pool()
+    await closedPool.end()
+
+    const response = await request(createApp(closedPool))
+      .get('/api/tasks')
+      .set('Cookie', `session=${'A'.repeat(43)}`)
+
+    expect(response.status).toBe(500)
+    expect(response.body).toEqual({ error: 'internal server error' })
+    expect(logError).toHaveBeenCalledOnce()
+  })
+})
+
+describe('signing in for tasks', () => {
+  const taskUrl = '/api/tasks/00000000-0000-4000-8000-000000000000'
+
+  it.each([
+    ['get', '/api/tasks'],
+    ['post', '/api/tasks'],
+    ['patch', taskUrl],
+    ['delete', taskUrl],
+  ] as const)('blocks %s %s without a session', async (method, url) => {
+    const response = await request(app)[method](url)
+
+    expect(response.status).toBe(401)
+    expect(response.body).toEqual({ error: 'not authenticated' })
+  })
+
+  it('still needs a session after Basic Auth', async () => {
+    const basicAuth = { username: 'kevin', password: 'test basic password' }
+
+    const response = await request(createApp(testPool, { basicAuth }))
+      .get('/api/tasks')
+      .auth(basicAuth.username, basicAuth.password)
+
+    expect(response.status).toBe(401)
+    expect(response.body).toEqual({ error: 'not authenticated' })
+    expect(response.headers).not.toHaveProperty('www-authenticate')
+  })
+
+  it('works from registration to logout', async () => {
+    const openApp = createApp(testPool, { registrationMode: 'open' })
+    const registered = await request(openApp)
+      .post('/api/auth/register')
+      .send({ username: 'new-user', password: 'correct horse battery staple' })
+    const cookie = registered.headers['set-cookie'][0].split(';')[0]
+
+    const created = await request(openApp)
+      .post('/api/tasks')
+      .set('Cookie', cookie)
+      .send({ title: 'My first task' })
+    expect(created.status).toBe(201)
+
+    const list = await request(openApp).get('/api/tasks').set('Cookie', cookie)
+    expect(list.body).toEqual([created.body])
+
+    await request(openApp).post('/api/auth/logout').set('Cookie', cookie)
+
+    const after = await request(openApp).get('/api/tasks').set('Cookie', cookie)
+    expect(after.status).toBe(401)
+  })
+})
+
 describe('GET /api/tasks', () => {
   it('returns an empty list when there are no tasks', async () => {
-    const response = await request(app).get('/api/tasks')
+    const response = await api.get('/api/tasks')
 
     expect(response.status).toBe(200)
     expect(response.body).toEqual([])
@@ -65,7 +246,7 @@ describe('GET /api/tasks', () => {
       [olderId, newerId],
     )
 
-    const response = await request(app).get('/api/tasks')
+    const response = await api.get('/api/tasks')
 
     expect(response.status).toBe(200)
     expect(response.body).toHaveLength(2)
@@ -87,7 +268,7 @@ describe('GET /api/tasks', () => {
 
 describe('POST /api/tasks', () => {
   it('creates a task with a trimmed title and default values', async () => {
-    const response = await request(app)
+    const response = await api
       .post('/api/tasks')
       .send({ title: '  Write tests  ' })
 
@@ -118,7 +299,7 @@ describe('POST /api/tasks', () => {
       'invalid priority',
     ],
   ])('returns 400 for %s and saves nothing', async (_name, body, error) => {
-    const response = await request(app).post('/api/tasks').send(body)
+    const response = await api.post('/api/tasks').send(body)
 
     expect(response.status).toBe(400)
     expect(response.body).toEqual({ error })
@@ -129,7 +310,7 @@ describe('POST /api/tasks', () => {
 })
 
 async function createTask(title: string) {
-  const response = await request(app)
+  const response = await api
     .post('/api/tasks')
     .send({ title, priority: 'high', projectId: 'work', tags: ['api'] })
 
@@ -141,21 +322,21 @@ describe('PATCH /api/tasks/:id', () => {
   it('changes only the fields that were sent', async () => {
     const task = await createTask('Original title')
 
-    const response = await request(app)
+    const response = await api
       .patch(`/api/tasks/${task.id}`)
       .send({ title: 'New title' })
 
     expect(response.status).toBe(200)
     expect(response.body).toEqual({ ...task, title: 'New title' })
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([response.body])
   })
 
   it('sets completedAt when done and clears it when reopened', async () => {
     const task = await createTask('Finish me')
 
-    const done = await request(app)
+    const done = await api
       .patch(`/api/tasks/${task.id}`)
       .send({ status: 'done' })
 
@@ -163,7 +344,7 @@ describe('PATCH /api/tasks/:id', () => {
     expect(done.body.status).toBe('done')
     expect(done.body.completedAt).toEqual(expect.any(String))
 
-    const reopened = await request(app)
+    const reopened = await api
       .patch(`/api/tasks/${task.id}`)
       .send({ status: 'todo' })
 
@@ -178,19 +359,17 @@ describe('PATCH /api/tasks/:id', () => {
   ])('returns 400 for an invalid %s', async (_name, body, error) => {
     const task = await createTask('Leave me alone')
 
-    const response = await request(app)
-      .patch(`/api/tasks/${task.id}`)
-      .send(body)
+    const response = await api.patch(`/api/tasks/${task.id}`).send(body)
 
     expect(response.status).toBe(400)
     expect(response.body).toEqual({ error })
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([task])
   })
 
   it('returns 404 when the task does not exist', async () => {
-    const response = await request(app)
+    const response = await api
       .patch(`/api/tasks/${crypto.randomUUID()}`)
       .send({ title: 'New title' })
 
@@ -204,18 +383,16 @@ describe('DELETE /api/tasks/:id', () => {
     const taskToDelete = await createTask('Delete me')
     const taskToKeep = await createTask('Keep me')
 
-    const response = await request(app).delete(`/api/tasks/${taskToDelete.id}`)
+    const response = await api.delete(`/api/tasks/${taskToDelete.id}`)
 
     expect(response.status).toBe(204)
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([taskToKeep])
   })
 
   it('returns 404 when the task does not exist', async () => {
-    const response = await request(app).delete(
-      `/api/tasks/${crypto.randomUUID()}`,
-    )
+    const response = await api.delete(`/api/tasks/${crypto.randomUUID()}`)
 
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
@@ -225,7 +402,9 @@ describe('DELETE /api/tasks/:id', () => {
 describe('seedIfEmpty', () => {
   it('adds the three sample tasks once', async () => {
     await seedIfEmpty(testPool)
-    const first = await testPool.query('SELECT id, title FROM tasks ORDER BY id')
+    const first = await testPool.query(
+      'SELECT id, title FROM tasks ORDER BY id',
+    )
 
     expect(first.rows.map((row) => row.title).sort()).toEqual([
       'Add Express API',
@@ -234,7 +413,9 @@ describe('seedIfEmpty', () => {
     ])
 
     await seedIfEmpty(testPool)
-    const second = await testPool.query('SELECT id, title FROM tasks ORDER BY id')
+    const second = await testPool.query(
+      'SELECT id, title FROM tasks ORDER BY id',
+    )
 
     expect(second.rows).toEqual(first.rows)
   })
@@ -244,14 +425,14 @@ describe('seedIfEmpty', () => {
 
     await seedIfEmpty(testPool)
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([task])
   })
 })
 
 describe('invalid task IDs', () => {
   it('returns 400 from PATCH', async () => {
-    const response = await request(app)
+    const response = await api
       .patch('/api/tasks/not-a-uuid')
       .send({ title: 'New title' })
 
@@ -260,7 +441,7 @@ describe('invalid task IDs', () => {
   })
 
   it('returns 400 from DELETE', async () => {
-    const response = await request(app).delete('/api/tasks/not-a-uuid')
+    const response = await api.delete('/api/tasks/not-a-uuid')
 
     expect(response.status).toBe(400)
     expect(response.body).toEqual({ error: 'invalid task id' })
@@ -269,24 +450,24 @@ describe('invalid task IDs', () => {
 
 describe('missing JSON body', () => {
   it('returns 400 from POST and saves nothing', async () => {
-    const response = await request(app).post('/api/tasks')
+    const response = await api.post('/api/tasks')
 
     expect(response.status).toBe(400)
     expect(response.body).toEqual({ error: 'JSON body is required' })
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([])
   })
 
   it('returns 400 from PATCH and changes nothing', async () => {
     const task = await createTask('Leave me alone')
 
-    const response = await request(app).patch(`/api/tasks/${task.id}`)
+    const response = await api.patch(`/api/tasks/${task.id}`)
 
     expect(response.status).toBe(400)
     expect(response.body).toEqual({ error: 'JSON body is required' })
 
-    const list = await request(app).get('/api/tasks')
+    const list = await api.get('/api/tasks')
     expect(list.body).toEqual([task])
   })
 })

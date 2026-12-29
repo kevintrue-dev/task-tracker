@@ -24,3 +24,34 @@ export function getBasicAuthCredentials(
 
   return undefined
 }
+
+export type RegistrationMode = 'open' | 'closed'
+
+export function getRegistrationMode(
+  env: NodeJS.ProcessEnv = process.env,
+): RegistrationMode {
+  const mode = env.REGISTRATION_MODE
+
+  if (mode === undefined) return 'closed'
+  if (mode === 'open' || mode === 'closed') return mode
+
+  if (mode === 'invite') {
+    throw new Error(
+      'REGISTRATION_MODE=invite is not implemented; use open or closed',
+    )
+  }
+  throw new Error('REGISTRATION_MODE must be open or closed')
+}
+
+// How many proxies sit between visitors and this server.
+export function getTrustProxyHops(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const value = env.TRUST_PROXY_HOPS
+
+  if (value === undefined) return 0
+  if (!/^\d$/.test(value)) {
+    throw new Error('TRUST_PROXY_HOPS must be a whole number from 0 to 9')
+  }
+  return Number(value)
+}

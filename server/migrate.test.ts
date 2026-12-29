@@ -5,7 +5,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getPendingMigrations, runMigrations } from './migrate.js'
 import { createEmptyDatabase, testPool } from './test/testDb.js'
 
-const allMigrations = ['0001_create_tasks.sql', '0002_add_task_checks.sql']
+const allMigrations = [
+  '0001_create_tasks.sql',
+  '0002_add_task_checks.sql',
+  '0003_create_users_and_sessions.sql',
+]
 let database: Awaited<ReturnType<typeof createEmptyDatabase>>
 
 beforeEach(async () => {
@@ -151,7 +155,10 @@ describe('migration safety', () => {
   })
 
   it('treats Windows and Linux line endings as the same file', async () => {
-    await writeMigration('0001_apples.sql', 'CREATE TABLE apples (\n  id INT\n);\n')
+    await writeMigration(
+      '0001_apples.sql',
+      'CREATE TABLE apples (\n  id INT\n);\n',
+    )
     await runMigrations(database.pool, directory)
 
     await writeMigration(
@@ -230,5 +237,103 @@ describe('task constraints', () => {
       'SELECT name FROM schema_migrations',
     )
     expect(records.rows).toEqual([{ name: '0001_create_tasks.sql' }])
+  })
+})
+
+async function insertUser(username: string): Promise<string> {
+  const id = crypto.randomUUID()
+  await database.pool.query(
+    `INSERT INTO users (id, username, password_hash)
+     VALUES ($1, $2, 'not-a-real-hash')`,
+    [id, username],
+  )
+  return id
+}
+
+async function insertSession(
+  userId: string,
+  { hashLength = 32, lifetime = '7 days' } = {},
+): Promise<void> {
+  await database.pool.query(
+    `INSERT INTO sessions (token_hash, user_id, expires_at)
+     VALUES ($1, $2, now() + $3::interval)`,
+    [Buffer.alloc(hashLength, 1), userId, lifetime],
+  )
+}
+
+describe('user constraints', () => {
+  beforeEach(async () => {
+    await runMigrations(database.pool)
+  })
+
+  it.each(['abc', 'kevin_true-1', 'a'.repeat(30)])(
+    'accepts the username %j',
+    async (username) => {
+      await expect(insertUser(username)).resolves.toEqual(expect.any(String))
+    },
+  )
+
+  it.each(['Kevin', 'ab', 'a'.repeat(31), '_kevin', 'kevin true', 'kevin\n'])(
+    'rejects the username %j',
+    async (username) => {
+      await expect(insertUser(username)).rejects.toMatchObject({
+        code: '23514',
+        constraint: 'users_username_check',
+      })
+    },
+  )
+
+  it('rejects a duplicate username', async () => {
+    await insertUser('kevin')
+
+    await expect(insertUser('kevin')).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'users_username_key',
+    })
+  })
+})
+
+describe('session constraints', () => {
+  beforeEach(async () => {
+    await runMigrations(database.pool)
+  })
+
+  it('rejects a token hash that is not 32 bytes', async () => {
+    const userId = await insertUser('kevin')
+
+    await expect(
+      insertSession(userId, { hashLength: 31 }),
+    ).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'sessions_token_hash_check',
+    })
+  })
+
+  it('rejects a session that expires when it is created', async () => {
+    const userId = await insertUser('kevin')
+
+    await expect(
+      insertSession(userId, { lifetime: '0 days' }),
+    ).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'sessions_expires_at_check',
+    })
+  })
+
+  it('rejects a session for a user that does not exist', async () => {
+    await expect(insertSession(crypto.randomUUID())).rejects.toMatchObject({
+      code: '23503',
+      constraint: 'sessions_user_id_fkey',
+    })
+  })
+
+  it('deletes sessions when their user is deleted', async () => {
+    const userId = await insertUser('kevin')
+    await insertSession(userId)
+
+    await database.pool.query('DELETE FROM users WHERE id = $1', [userId])
+
+    const { rows } = await database.pool.query('SELECT * FROM sessions')
+    expect(rows).toEqual([])
   })
 })

@@ -1,4 +1,3 @@
-import cors from 'cors'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -11,6 +10,10 @@ import {
   type TaskRow,
 } from './db.js'
 import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
+import { apiErrorHandler, requireJson } from './http.js'
+import { createAuthRoutes } from './authRoutes.js'
+import type { RegistrationMode } from './config.js'
+import { createRequireAuth } from './requireAuth.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -28,18 +31,40 @@ function isUuid(value: string): boolean {
   return uuidPattern.test(value)
 }
 
+export interface AppOptions {
+  basicAuth?: BasicAuthCredentials
+  secureCookies?: boolean
+  registrationMode?: RegistrationMode
+  maxAccounts?: number
+  maxFailedLogins?: number
+  maxRegistrations?: number
+  trustProxyHops?: number
+}
+
 export function createApp(
   pool: pg.Pool,
-  credentials?: BasicAuthCredentials,
+  {
+    basicAuth,
+    secureCookies = true,
+    registrationMode = 'closed',
+    maxAccounts = 50,
+    maxFailedLogins = 10,
+    maxRegistrations = 10,
+    trustProxyHops = 0,
+  }: AppOptions = {},
 ): express.Express {
   const app = express()
 
-  if (credentials) {
-    app.use(createBasicAuth(credentials))
+  // Left unset at 0, so the rate limiter warns us if a proxy shows up.
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops)
   }
 
-  app.use(cors())
-  app.use(express.json())
+  if (basicAuth) {
+    app.use(createBasicAuth(basicAuth))
+  }
+
+  app.use('/api', requireJson, express.json())
 
   app.get('/api/health', async (_req, res) => {
     try {
@@ -49,6 +74,20 @@ export function createApp(
       res.status(500).json({ ok: false, database: 'unavailable' })
     }
   })
+
+  app.use(
+    '/api/auth',
+    createAuthRoutes(pool, {
+      secureCookies,
+      registrationMode,
+      maxAccounts,
+      maxFailedLogins,
+      maxRegistrations,
+    }),
+  )
+
+  // Everything under /api/tasks needs a signed-in user.
+  app.use('/api/tasks', createRequireAuth(pool))
 
   app.get('/api/tasks', async (_req, res) => {
     const { rows } = await pool.query<TaskRow>(
@@ -183,6 +222,7 @@ export function createApp(
     return res.status(204).send()
   })
 
+  app.use('/api', apiErrorHandler)
   app.use(express.static(distPath))
   app.get(/^(?!\/api).*/, (_req, res) => {
     res.sendFile(path.join(distPath, 'index.html'))
