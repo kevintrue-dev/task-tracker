@@ -28,14 +28,18 @@ function isUuid(value: string): boolean {
   return uuidPattern.test(value)
 }
 
+export interface AppOptions {
+  basicAuth?: BasicAuthCredentials
+}
+
 export function createApp(
   pool: pg.Pool,
-  credentials?: BasicAuthCredentials,
+  { basicAuth }: AppOptions = {},
 ): express.Express {
   const app = express()
 
-  if (credentials) {
-    app.use(createBasicAuth(credentials))
+  if (basicAuth) {
+    app.use(createBasicAuth(basicAuth))
   }
 
   app.use(cors())

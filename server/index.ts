@@ -6,8 +6,7 @@ import { getBasicAuthCredentials } from './config.js'
 const port = Number(process.env.PORT ?? 3001)
 
 const pool = createPool(getDatabaseUrl())
-const credentials = getBasicAuthCredentials()
-const app = createApp(pool, credentials)
+const app = createApp(pool, { basicAuth: getBasicAuthCredentials() })
 
 async function checkDatabase() {
   const pending = await getPendingMigrations(pool)

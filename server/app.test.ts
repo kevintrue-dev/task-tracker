@@ -46,6 +46,29 @@ describe('GET /api/health', () => {
   })
 })
 
+describe('Basic Auth', () => {
+  const credentials = { username: 'kevin', password: 'test basic password' }
+  const protectedApp = createApp(testPool, { basicAuth: credentials })
+
+  it.each(['/', '/api/health', '/api/tasks'])(
+    'blocks %s without credentials',
+    async (url) => {
+      const response = await request(protectedApp).get(url)
+
+      expect(response.status).toBe(401)
+      expect(response.headers['www-authenticate']).toContain('Basic')
+    },
+  )
+
+  it('lets the correct credentials through', async () => {
+    const response = await request(protectedApp)
+      .get('/api/health')
+      .auth(credentials.username, credentials.password)
+
+    expect(response.status).toBe(200)
+  })
+})
+
 describe('GET /api/tasks', () => {
   it('returns an empty list when there are no tasks', async () => {
     const response = await request(app).get('/api/tasks')
@@ -225,7 +248,9 @@ describe('DELETE /api/tasks/:id', () => {
 describe('seedIfEmpty', () => {
   it('adds the three sample tasks once', async () => {
     await seedIfEmpty(testPool)
-    const first = await testPool.query('SELECT id, title FROM tasks ORDER BY id')
+    const first = await testPool.query(
+      'SELECT id, title FROM tasks ORDER BY id',
+    )
 
     expect(first.rows.map((row) => row.title).sort()).toEqual([
       'Add Express API',
@@ -234,7 +259,9 @@ describe('seedIfEmpty', () => {
     ])
 
     await seedIfEmpty(testPool)
-    const second = await testPool.query('SELECT id, title FROM tasks ORDER BY id')
+    const second = await testPool.query(
+      'SELECT id, title FROM tasks ORDER BY id',
+    )
 
     expect(second.rows).toEqual(first.rows)
   })
