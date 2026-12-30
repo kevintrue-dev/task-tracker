@@ -282,7 +282,7 @@ describe('GET /api/tasks', () => {
   it('returns only the tasks of the signed-in user', async () => {
     // Arrange: A creates tasks 1 and 2
     await api.post('/api/tasks').send({ title: 'Task 1' }) // A creates a task
-    await api.post('/api/tasks').send({ title: 'Task 2' }) // B creates a task
+    await api.post('/api/tasks').send({ title: 'Task 2' }) // A creates a task
     // Arrange: sign in user B
     const userB = await createSignedInAgent(app, 'userb')
     // Arrange: B creates task 3, and we keep the response

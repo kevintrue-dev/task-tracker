@@ -129,14 +129,27 @@ describe('runMigrations', () => {
     // Arrange: save the tasks as "before"
     const before = await database.pool.query('SELECT * FROM tasks')
 
-    // Act + Assert: running the migrations fails
-    await expect(runMigrations(database.pool)).rejects.toThrow(
-      '0004_add_task_owner.sql failed and was rolled back',
-    )
+    // Act + Assert: 21000 means the owner lookup found more than one account
+    await expect(runMigrations(database.pool)).rejects.toMatchObject({
+      message: '0004_add_task_owner.sql failed and was rolled back',
+      cause: { code: '21000' },
+    })
     const after = await database.pool.query('SELECT * FROM tasks')
 
     // Assert: the tasks are the same as before
     expect(after.rows).toEqual(before.rows)
+  })
+
+  it('succeeds with two accounts when there are no tasks to assign', async () => {
+    await runMigrationsBeforeOwners()
+    await insertUser('12345')
+    await insertUser('5678')
+
+    const applied = await runMigrations(database.pool)
+
+    expect(applied).toEqual(['0004_add_task_owner.sql'])
+    const tasks = await database.pool.query('SELECT * FROM tasks')
+    expect(tasks.rows).toEqual([])
   })
 
   it('refuses to apply owner migration with no users', async () => {
@@ -157,10 +170,11 @@ describe('runMigrations', () => {
     // Arrange: save the tasks as "before"
     const before = await database.pool.query('SELECT * FROM tasks')
 
-    // Act + Assert: running the migrations fails
-    await expect(runMigrations(database.pool)).rejects.toThrow(
-      '0004_add_task_owner.sql failed and was rolled back',
-    )
+    // Act + Assert: 23502 means a task was left without an owner
+    await expect(runMigrations(database.pool)).rejects.toMatchObject({
+      message: '0004_add_task_owner.sql failed and was rolled back',
+      cause: { code: '23502', table: 'tasks', column: 'user_id' },
+    })
     const after = await database.pool.query('SELECT * FROM tasks')
 
     // Assert: the tasks are the same as before
