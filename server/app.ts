@@ -13,7 +13,7 @@ import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
 import { apiErrorHandler, requireJson } from './http.js'
 import { createAuthRoutes } from './authRoutes.js'
 import type { RegistrationMode } from './config.js'
-import { createRequireAuth } from './requireAuth.js'
+import { createRequireAuth, getCurrentUser } from './requireAuth.js'
 
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
@@ -89,9 +89,11 @@ export function createApp(
   // Everything under /api/tasks needs a signed-in user.
   app.use('/api/tasks', createRequireAuth(pool))
 
-  app.get('/api/tasks', async (_req, res) => {
+  app.get('/api/tasks', async (req, res) => {
+    const user = getCurrentUser(req)
     const { rows } = await pool.query<TaskRow>(
-      'SELECT * FROM tasks ORDER BY created_at DESC',
+      'SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at DESC',
+      [user.id],
     )
     res.json(rows.map(toTask))
   })
@@ -109,11 +111,11 @@ export function createApp(
     if (priority !== undefined && !priorities.includes(priority)) {
       return res.status(400).json({ error: 'invalid priority' })
     }
-
+    const user = getCurrentUser(req)
     const { rows } = await pool.query<TaskRow>(
       `INSERT INTO tasks
-        (id, title, description, status, priority, project_id, due_date, tags)
-       VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7)
+        (id, title, description, status, priority, project_id, due_date, tags,user_id)
+       VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7,$8)
        RETURNING *`,
       [
         crypto.randomUUID(),
@@ -123,6 +125,7 @@ export function createApp(
         typeof projectId === 'string' ? projectId : 'personal',
         typeof dueDate === 'string' ? dueDate : '',
         Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
+        user.id,
       ],
     )
 

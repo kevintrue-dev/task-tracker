@@ -18,8 +18,8 @@ export async function createTestUser(
 
 // Sends a real session cookie with every request, so tests pass through
 // the same requireAuth check as real users.
-export async function createSignedInAgent(app: Express) {
-  const user = await createTestUser()
+export async function createSignedInAgent(app: Express, username?: string) {
+  const user = await createTestUser(username)
   const token = await createSession(testPool, user.id)
 
   const agent = request.agent(app)

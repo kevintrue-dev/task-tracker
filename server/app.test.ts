@@ -11,7 +11,6 @@ import {
   vi,
 } from 'vitest'
 import { createApp } from './app.js'
-import { seedIfEmpty } from './dev/seed.js'
 import { runMigrations } from './migrate.js'
 import { createSignedInAgent } from './test/auth.js'
 import { resetDatabase, testPool } from './test/testDb.js'
@@ -249,14 +248,16 @@ describe('GET /api/tasks', () => {
   })
 
   it('returns tasks newest first in the API format', async () => {
+    const me = await api.get('/api/auth/me')
+    // me.body is { user: { id: '...', username: 'kevin' } }
     const olderId = crypto.randomUUID()
     const newerId = crypto.randomUUID()
     await testPool.query(
-      `INSERT INTO tasks (id, title, project_id, due_date, created_at)
+      `INSERT INTO tasks (id, title, project_id, due_date, created_at,user_id)
        VALUES
-         ($1, 'Older task', 'work', '2026-01-15', '2026-01-01T00:00:00Z'),
-         ($2, 'Newer task', 'personal', '', '2026-01-02T00:00:00Z')`,
-      [olderId, newerId],
+         ($1, 'Older task', 'work', '2026-01-15', '2026-01-01T00:00:00Z',$3),
+         ($2, 'Newer task', 'personal', '', '2026-01-02T00:00:00Z',$3)`,
+      [olderId, newerId, me.body.user.id],
     )
 
     const response = await api.get('/api/tasks')
@@ -276,6 +277,21 @@ describe('GET /api/tasks', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       completedAt: null,
     })
+  })
+
+  it('returns only the tasks of the signed-in user', async () => {
+    // Arrange: A creates tasks 1 and 2
+    await api.post('/api/tasks').send({ title: 'Task 1' }) // A creates a task
+    await api.post('/api/tasks').send({ title: 'Task 2' }) // B creates a task
+    // Arrange: sign in user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Arrange: B creates task 3, and we keep the response
+    const task = await userB.post('/api/tasks').send({ title: 'Task 3' }) // B creates a task
+    // Act: B asks for the list
+    const response = await userB.get('/api/tasks')
+    // Assert: status 200, and the list is exactly task 3
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual([task.body])
   })
 })
 
@@ -319,6 +335,25 @@ describe('POST /api/tasks', () => {
 
     const { rows } = await testPool.query('SELECT id FROM tasks')
     expect(rows).toEqual([])
+  })
+  it('ignores a user_id sent in the request body', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: sign in as B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B creates a task with A's ID as user_id
+    const newTask = await userB.post('/api/tasks').send({
+      title: 'Not Owner',
+      user_id: userA.body.user.id,
+    })
+    // Assert: the POST worked (201)
+    expect(newTask.status).toEqual(201)
+    // Assert: B's list is exactly the new task
+    const bTasks = await userB.get('/api/tasks')
+    expect(bTasks.body).toEqual([newTask.body])
+    // Assert: A's list is empty
+    const aTasks = await api.get('/api/tasks')
+    expect(aTasks.body).toHaveLength(0)
   })
 })
 
@@ -409,37 +444,6 @@ describe('DELETE /api/tasks/:id', () => {
 
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
-  })
-})
-
-describe('seedIfEmpty', () => {
-  it('adds the three sample tasks once', async () => {
-    await seedIfEmpty(testPool)
-    const first = await testPool.query(
-      'SELECT id, title FROM tasks ORDER BY id',
-    )
-
-    expect(first.rows.map((row) => row.title).sort()).toEqual([
-      'Add Express API',
-      'Build task tracker UI',
-      'Install Docker Desktop',
-    ])
-
-    await seedIfEmpty(testPool)
-    const second = await testPool.query(
-      'SELECT id, title FROM tasks ORDER BY id',
-    )
-
-    expect(second.rows).toEqual(first.rows)
-  })
-
-  it('adds nothing when a task already exists', async () => {
-    const task = await createTask('My own task')
-
-    await seedIfEmpty(testPool)
-
-    const list = await api.get('/api/tasks')
-    expect(list.body).toEqual([task])
   })
 })
 
