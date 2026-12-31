@@ -327,6 +327,23 @@ describe('POST /api/tasks', () => {
       { title: 'Write tests', priority: 'urgent' },
       'invalid priority',
     ],
+    ['a title that is too long', { title: 'a'.repeat(201) }, 'invalid title'],
+    [
+      'a description that is too long',
+      { title: 'a', description: 'a'.repeat(2001) },
+      'invalid description',
+    ],
+    ['a blank project ID', { title: 'a', projectId: '' }, 'invalid project'],
+    [
+      'a due date that isnt real',
+      { title: 'a', dueDate: '2026-02-30' },
+      'invalid due date',
+    ],
+    [
+      'a tag that is too long',
+      { title: 'a', tags: ['a'.repeat(31)] },
+      'invalid tags',
+    ],
   ])('returns 400 for %s and saves nothing', async (_name, body, error) => {
     const response = await api.post('/api/tasks').send(body)
 
