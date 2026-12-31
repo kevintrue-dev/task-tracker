@@ -404,6 +404,33 @@ describe('PATCH /api/tasks/:id', () => {
   it.each([
     ['status', { status: 'finished' }, 'invalid status'],
     ['priority', { priority: 'urgent' }, 'invalid priority'],
+    ['titleNumber', { title: 1 }, 'invalid title'],
+    ['titleNull', { title: null }, 'invalid title'],
+    ['titleOnlyspaces', { title: '    ' }, 'invalid title'],
+    ['title201', { title: 'a'.repeat(201) }, 'invalid title'],
+    ['descriptionNumber', { description: 1 }, 'invalid description'],
+    ['descriptionNull', { description: null }, 'invalid description'],
+    [
+      'description2001',
+      { description: 'a'.repeat(2001) },
+      'invalid description',
+    ],
+    ['projectIdNumber', { projectId: 1 }, 'invalid project'],
+    ['projectIdNull', { projectId: null }, 'invalid project'],
+    ['projectIdOnlySpaces', { projectId: '  ' }, 'invalid project'],
+    ['projectId51', { projectId: 'w' + ' '.repeat(50) }, 'invalid project'],
+    ['dueDateNumber', { dueDate: 1 }, 'invalid due date'],
+    ['dueDateNull', { dueDate: null }, 'invalid due date'],
+    ['dueDateWrongShape', { dueDate: '12/31/2026' }, 'invalid due date'],
+    ['dueDateInvalidDate1', { dueDate: '2026-02-30' }, 'invalid due date'],
+    ['dueDateInvalidDate2', { dueDate: '2026-02-99' }, 'invalid due date'],
+    ['dueDateInvalidBlank', { dueDate: ' ' }, 'invalid due date'],
+    ['tagsContainsNullTag', { tags: ['work', null] }, 'invalid tags'],
+    ['tagsSingleString', { tags: 'work' }, 'invalid tags'],
+    ['tagsNumberInList', { tags: ['work', 1] }, 'invalid tags'],
+    ['tagsToMany', { tags: Array(11).fill('a') }, 'invalid tags'],
+    ['tagsSpaceTag', { tags: [' '] }, 'invalid tags'],
+    ['tagsOversizedTag', { tags: ['a'.repeat(31)] }, 'invalid tags'],
   ])('returns 400 for an invalid %s', async (_name, body, error) => {
     const task = await createTask('Leave me alone')
 
@@ -474,6 +501,69 @@ describe('PATCH /api/tasks/:id', () => {
     expect(bTasks.body).toHaveLength(0)
     //Assert: User be gets no error
     expect(response.status).toBe(200)
+  })
+  it('returns 200 when the task title is within 200 characters after trim', async () => {
+    //Arrange: create new task with normal title
+    const task = await createTask('Normal Title')
+    const longTitle = ' ' + 'N'.repeat(200) + ' '
+    //Act: try and change tilte to 200+ characters
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ title: longTitle })
+
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+    //Assert: updated title equals the trimmed version
+    expect(response.body.title).toBe(longTitle.trim())
+  })
+  it('accepts a real due date', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    const dueDate = '2026-12-31'
+    //Act: try and change the due date to a valid date
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ dueDate: dueDate })
+
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+  })
+
+  it('clears a due date', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    const dueDate = '2026-12-31'
+    //Arrange: set the due date to a valid date
+    await api.patch(`/api/tasks/${task.id}`).send({ dueDate: dueDate })
+    //Act: set the due date to blank
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ dueDate: '' })
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+    expect(response.body.dueDate).toBe('')
+  })
+
+  it('accepts values at their limits', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    //Arrange build variables for updates
+    const description = 'a'.repeat(2000)
+    const projectId = 'a'.repeat(50)
+    const tags = Array(10).fill('a'.repeat(30))
+
+    //Act: set the correspodning field to the new values, varaible have same names
+    //as the keys so key are not needed - Object shorthand
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ description, projectId, tags })
+    //Assert api was successful
+    expect(response.status).toBe(200)
+
+    //Assert: There will will be successful update
+    expect(response.body.description).toBe(description)
+    expect(response.body.projectId).toBe(projectId)
+    expect(response.body.tags).toEqual(tags)
   })
 })
 

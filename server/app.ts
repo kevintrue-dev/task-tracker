@@ -31,6 +31,11 @@ function isUuid(value: string): boolean {
   return uuidPattern.test(value)
 }
 
+function isRealDate(text: string) {
+  const date = new Date(text)
+  if (Number.isNaN(date.getTime())) return false
+  return text === date.toISOString().slice(0, 10) // is the date that comes back the same as text?
+}
 export interface AppOptions {
   basicAuth?: BasicAuthCredentials
   secureCookies?: boolean
@@ -144,6 +149,51 @@ export function createApp(
 
     const { title, description, status, priority, projectId, dueDate, tags } =
       req.body
+
+    if (
+      title !== undefined &&
+      (typeof title !== 'string' ||
+        title.trim().length === 0 ||
+        title.trim().length > 200)
+    ) {
+      return res.status(400).json({ error: 'invalid title' })
+    }
+
+    if (
+      description !== undefined &&
+      (typeof description !== 'string' || description.length > 2000)
+    ) {
+      return res.status(400).json({ error: 'invalid description' })
+    }
+
+    if (
+      projectId !== undefined &&
+      (typeof projectId !== 'string' ||
+        projectId.trim().length === 0 ||
+        projectId.length > 50)
+    ) {
+      return res.status(400).json({ error: 'invalid project' })
+    }
+
+    if (
+      dueDate !== undefined &&
+      (typeof dueDate !== 'string' ||
+        (dueDate !== '' &&
+          (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !isRealDate(dueDate))))
+    ) {
+      return res.status(400).json({ error: 'invalid due date' })
+    }
+
+    if (
+      tags !== undefined &&
+      (!Array.isArray(tags) ||
+        tags.length > 10 ||
+        tags.some((tag) => typeof tag !== 'string') ||
+        tags.some((tag) => tag.trim() === '') ||
+        tags.some((tag) => tag.length > 30))
+    ) {
+      return res.status(400).json({ error: 'invalid tags' })
+    }
 
     if (status !== undefined && !statuses.includes(status)) {
       return res.status(400).json({ error: 'invalid status' })
