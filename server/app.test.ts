@@ -372,8 +372,73 @@ describe('POST /api/tasks', () => {
     const aTasks = await api.get('/api/tasks')
     expect(aTasks.body).toHaveLength(0)
   })
-})
+  it('returns 409 when the user already has 200 tasks', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 200 tasks for userA
+    await addTasks(userA.body.user.id, 200)
+    // Act: Add 1 more task for user A
+    const response = await api.post('/api/tasks').send({ title: '201st Task' })
+    // Act: Get list of user As tasks
+    const tasks = await api.get('/api/tasks')
+    // Assert: status returns status 409
+    expect(response.status).toBe(409)
+    // Assert: error message is 'task limit reached'
+    expect(response.body).toEqual({ error: 'task limit reached' })
+    // Assert: task list remains at 200
+    expect(tasks.body).toHaveLength(200)
+    await expectCleanConnections()
+  })
+  it('adds only one task when two requests race for the last place', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 199 tasks for userA
+    await addTasks(userA.body.user.id, 199)
 
+    // Act: Add 2 tasks for user A at same time
+    const [first, second] = await runTogether(() =>
+      Promise.all([
+        api.post('/api/tasks').send({ title: 'First' }),
+        api.post('/api/tasks').send({ title: 'Second' }),
+      ]),
+    )
+
+    // Act: Get list of user As tasks
+    const tasks = await api.get('/api/tasks')
+    // Assert: first request succeeds and second fails, we wort by the status
+    //because we have no idea of knowing with one succeeds first
+    expect([first.status, second.status].sort()).toEqual([201, 409])
+
+    // Assert: task list has only 200 not 201
+    expect(tasks.body).toHaveLength(200)
+  })
+
+  it('cleans up when saving fails', async () => {
+    //Arrnge: setup variable for badTitle
+    const badTitle = 'bad\u0000title'
+    // Act: POST a task with postgres invalid title
+    const response = await api.post('/api/tasks').send({ title: badTitle })
+    // Act: Get list of tasks
+    const tasks = await api.get('/api/tasks')
+
+    // Assert response returns status 500
+    expect(response.status).toBe(500)
+
+    // Assert: task list remains empty
+    expect(tasks.body).toHaveLength(0)
+
+    await expectCleanConnections()
+  })
+})
+// Checks that every connection was returned with no transaction left open.
+async function expectCleanConnections() {
+  const { rows } = await testPool.query(
+    `SELECT count(*)::int AS open FROM pg_stat_activity
+     WHERE datname = current_database() AND xact_start < query_start`,
+  )
+  expect(rows[0].open).toBe(0)
+  expect(testPool.idleCount).toBe(testPool.totalCount)
+}
 async function createTask(title: string) {
   const response = await api
     .post('/api/tasks')
@@ -382,7 +447,35 @@ async function createTask(title: string) {
   expect(response.status).toBe(201)
   return response.body
 }
-
+async function addTasks(userId: string, count: number) {
+  await testPool.query(
+    `INSERT INTO tasks (id, title, user_id)
+     SELECT gen_random_uuid(), 'Task ' || n, $1
+     FROM generate_series(1, $2::int) AS n`,
+    [userId, count],
+  )
+}
+// Makes two requests overlap by blocking inserts until both are waiting.
+async function runTogether<T>(start: () => Promise<T>): Promise<T> {
+  const gate = await testPool.connect()
+  let result: Promise<T>
+  try {
+    await gate.query('BEGIN')
+    await gate.query('LOCK TABLE tasks IN SHARE ROW EXCLUSIVE MODE')
+    result = start()
+    await vi.waitFor(async () => {
+      const { rows } = await testPool.query(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      )
+      expect(rows[0].waiting).toBe(2)
+    })
+  } finally {
+    await gate.query('ROLLBACK')
+    gate.release()
+  }
+  return result
+}
 describe('PATCH /api/tasks/:id', () => {
   it('changes only the fields that were sent', async () => {
     const task = await createTask('Original title')

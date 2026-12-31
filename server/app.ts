@@ -117,24 +117,52 @@ export function createApp(
       return res.status(400).json({ error: 'invalid priority' })
     }
     const user = getCurrentUser(req)
-    const { rows } = await pool.query<TaskRow>(
-      `INSERT INTO tasks
+    const client = await pool.connect()
+    const ignoreError = () => {}
+    client.on('error', ignoreError)
+
+    try {
+      await client.query('BEGIN')
+
+      // 1. take the key
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        user.id,
+      ])
+      // 2. your count query and 409 check
+      const { rows: countRows } = await client.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM tasks WHERE user_id = $1',
+        [user.id],
+      )
+      if (countRows[0].count >= 200) {
+        await client.query('ROLLBACK')
+        return res.status(409).json({ error: 'task limit reached' })
+      }
+      // 3. your INSERT
+      const { rows } = await client.query<TaskRow>(
+        `INSERT INTO tasks
         (id, title, description, status, priority, project_id, due_date, tags,user_id)
        VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7,$8)
        RETURNING *`,
-      [
-        crypto.randomUUID(),
-        title.trim(),
-        typeof description === 'string' ? description : '',
-        priority ?? 'medium',
-        typeof projectId === 'string' ? projectId : 'personal',
-        typeof dueDate === 'string' ? dueDate : '',
-        Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
-        user.id,
-      ],
-    )
-
-    return res.status(201).json(toTask(rows[0]))
+        [
+          crypto.randomUUID(),
+          title.trim(),
+          typeof description === 'string' ? description : '',
+          priority ?? 'medium',
+          typeof projectId === 'string' ? projectId : 'personal',
+          typeof dueDate === 'string' ? dueDate : '',
+          Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
+          user.id,
+        ],
+      )
+      await client.query('COMMIT')
+      return res.status(201).json(toTask(rows[0]))
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw error
+    } finally {
+      client.off('error', ignoreError)
+      client.release()
+    }
   })
 
   app.patch('/api/tasks/:id', async (req, res) => {
