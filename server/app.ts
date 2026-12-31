@@ -133,6 +133,7 @@ export function createApp(
   })
 
   app.patch('/api/tasks/:id', async (req, res) => {
+    const currentUser = getCurrentUser(req)
     if (!isUuid(req.params.id)) {
       return res.status(400).json({ error: 'invalid task id' })
     }
@@ -152,8 +153,8 @@ export function createApp(
     }
 
     const { rows: existing } = await pool.query<TaskRow>(
-      'SELECT * FROM tasks WHERE id = $1',
-      [req.params.id],
+      'SELECT * FROM tasks WHERE id = $1 AND user_id = $2',
+      [req.params.id, currentUser.id],
     )
     if (existing.length === 0) {
       return res.status(404).json({ error: 'task not found' })
@@ -193,7 +194,7 @@ export function createApp(
          due_date = $7,
          tags = $8,
          completed_at = $9
-       WHERE id = $1
+       WHERE id = $1 AND user_id = $10
        RETURNING *`,
       [
         next.id,
@@ -205,6 +206,7 @@ export function createApp(
         next.dueDate,
         next.tags,
         next.completedAt,
+        currentUser.id,
       ],
     )
 
@@ -215,10 +217,11 @@ export function createApp(
     if (!isUuid(req.params.id)) {
       return res.status(400).json({ error: 'invalid task id' })
     }
-
-    const result = await pool.query('DELETE FROM tasks WHERE id = $1', [
-      req.params.id,
-    ])
+    const user = getCurrentUser(req)
+    const result = await pool.query(
+      'DELETE FROM tasks WHERE id = $1 AND user_id= $2',
+      [req.params.id, user.id],
+    )
     if (result.rowCount === 0) {
       return res.status(404).json({ error: 'task not found' })
     }

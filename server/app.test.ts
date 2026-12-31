@@ -424,6 +424,57 @@ describe('PATCH /api/tasks/:id', () => {
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
   })
+  it('user B cannot modify as task created by userA', async () => {
+    //Arrange: create a task for logged in use
+
+    const taskToBeModified = await createTask('Task to Change')
+
+    //Arrange: Create a second user
+    const userB = await createSignedInAgent(app, 'userb')
+
+    //Act: User B attempts to modified User A's task
+    const response = await userB
+      .patch(`/api/tasks/${taskToBeModified.id}`)
+      .send({ title: 'New title' })
+    //Retrieve the task for A after attempt to modify
+    const tasks = await api.get('/api/tasks')
+
+    //Assert: User be gets 404 error
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'task not found' })
+    //Assert: Orginal task is unchanged
+    expect(tasks.body[0]).toEqual(taskToBeModified)
+  })
+  it('user cannot modify user_id, id, created_at', async () => {
+    //Arrange: create a task for logged in use
+    const taskToBeModified = await createTask('Task to Change')
+
+    //Arrange: Create a second user and get the user object
+    const userBagent = await createSignedInAgent(app, 'userb')
+    const userB = await userBagent.get('/api/auth/me')
+    //Arrange: create fakeid
+    const newTitle = 'New Title'
+    const fakeId = crypto.randomUUID()
+    const newDate = '2026-01-01T00:00:00Z'
+    //Arrange:
+    //Act: User  attempts to modified user_id, id and created at fields of the existing task
+    const response = await api.patch(`/api/tasks/${taskToBeModified.id}`).send({
+      title: newTitle,
+      id: fakeId,
+      user_id: userB.body.user.id,
+      created_at: newDate,
+      createdAt: newDate,
+    })
+    //Act: Retrieve the tasks for A after modifications
+    const aTasks = await api.get('/api/tasks')
+    const bTasks = await userBagent.get('/api/tasks')
+    //Assert: Only task title has been changed
+    expect(aTasks.body[0]).toEqual({ ...taskToBeModified, title: newTitle })
+    //Asset: User B tasks have not been augments
+    expect(bTasks.body).toHaveLength(0)
+    //Assert: User be gets no error
+    expect(response.status).toBe(200)
+  })
 })
 
 describe('DELETE /api/tasks/:id', () => {
@@ -444,6 +495,22 @@ describe('DELETE /api/tasks/:id', () => {
 
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
+  })
+
+  it('returns 404 when wrong owner attempts to delete a task', async () => {
+    // Arrange: Create a task for user A
+    const taskToDelete = await createTask('Try to Delete') // A creates a task
+    // Arrange: sign in user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B attempts to delete the new task
+    const response = await userB.delete(`/api/tasks/${taskToDelete.id}`)
+    //Retrieve the task for A
+    const task = await api.get('/api/tasks')
+
+    // Assert: status 404 and task still exists
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'task not found' })
+    expect(task.body[0]).toEqual(taskToDelete)
   })
 })
 
