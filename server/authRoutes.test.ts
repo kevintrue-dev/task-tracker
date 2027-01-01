@@ -342,6 +342,18 @@ describe('POST /api/auth/register', () => {
     expect(rows).toHaveLength(1)
     expect(await verifyPassword(password, rows[0].password_hash)).toBe(true)
   })
+  it('when a new account is created 3 tasks are created for that account', async () => {
+    // Act: Create new account
+    const response = await register({ username: 'Kevin', password })
+    // Act: Get the cookie for the new account
+    const [cookie] = response.headers['set-cookie']
+    // Act: Get tasks of the new user
+    const tasks = await request(openApp)
+      .get('/api/tasks')
+      .set('Cookie', cookie.split(';')[0])
+    // Expect: length of tasks to be 3
+    expect(tasks.body).toHaveLength(3)
+  })
 
   it('accepts the hidden field when it is empty', async () => {
     const response = await register({
@@ -412,8 +424,41 @@ describe('POST /api/auth/register', () => {
     expect(logError).toHaveBeenCalledOnce()
     logError.mockRestore()
 
-    const { rows } = await testPool.query('SELECT id FROM users')
-    expect(rows).toEqual([])
+    const { rows: userRows } = await testPool.query('SELECT id FROM users')
+    expect(userRows).toEqual([])
+    const { rows: sessionRows } = await testPool.query(
+      'SELECT token_hash FROM sessions',
+    )
+    expect(sessionRows).toEqual([])
+    const { rows: taskRows } = await testPool.query('SELECT id FROM tasks')
+    expect(taskRows).toEqual([])
+  })
+
+  it('saves nothing when creating the sample tasks fails', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Arrange: make the third sample task fail
+    await testPool.query(
+      `ALTER TABLE tasks ADD CONSTRAINT refuse_sample
+     CHECK (title <> 'Add your first task')`,
+    )
+    try {
+      // Act: register a new user
+      const response = await register({ username: 'kevin', password })
+      // Assert: status
+      expect(response.status).toBe(500)
+      // Assert: users, sessions and tasks are all empty
+      const { rows: userRows } = await testPool.query('SELECT id FROM users')
+      expect(userRows).toEqual([])
+      const { rows: sessionRows } = await testPool.query(
+        'SELECT token_hash FROM sessions',
+      )
+      expect(sessionRows).toEqual([])
+      const { rows: taskRows } = await testPool.query('SELECT id FROM tasks')
+      expect(taskRows).toEqual([])
+    } finally {
+      await testPool.query('ALTER TABLE tasks DROP CONSTRAINT refuse_sample')
+      logError.mockRestore()
+    }
   })
 
   it('deletes expired sessions', async () => {

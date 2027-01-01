@@ -230,7 +230,8 @@ describe('signing in for tasks', () => {
     expect(created.status).toBe(201)
 
     const list = await request(openApp).get('/api/tasks').set('Cookie', cookie)
-    expect(list.body).toEqual([created.body])
+    expect(list.body).toContainEqual(created.body)
+    expect(list.body).toHaveLength(4)
 
     await request(openApp).post('/api/auth/logout').set('Cookie', cookie)
 

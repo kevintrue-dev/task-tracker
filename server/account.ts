@@ -52,6 +52,17 @@ export async function createAccount(
     }
 
     const token = await createSession(client, user.id)
+    //Dont need to do anything with the return tasks so we just run the query, we run just before commit to make sure
+    //all items are added in the transaction
+    await client.query(
+      `INSERT INTO tasks (id, title, description, status, priority, project_id,completed_at, user_id)
+        VALUES
+          (gen_random_uuid(),'Create your account','Your''re all set.','done','low','personal',now(), $1),
+          (gen_random_uuid(),'Explore the task board','Try the search and filters.','in-progress','medium','learning',NULL, $1),
+          (gen_random_uuid(),'Add your first task','Give it a title, project and priority.','todo','high','personal',NULL, $1) `,
+      [user.id],
+    )
+
     await client.query('COMMIT')
     return { status: 'created', user, token }
   } catch (error) {
