@@ -13,14 +13,14 @@ export function findTaskError(body: Record<string, unknown>) {
       title.trim().length === 0 ||
       title.trim().length > 200)
   ) {
-    return 'invalid title'
+    return 'Title must be 1 to 200 characters.'
   }
 
   if (
     description !== undefined &&
     (typeof description !== 'string' || description.length > 2000)
   ) {
-    return 'invalid description'
+    return 'Description must be 2000 characters or fewer.'
   }
 
   if (

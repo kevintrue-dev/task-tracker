@@ -328,11 +328,15 @@ describe('POST /api/tasks', () => {
       { title: 'Write tests', priority: 'urgent' },
       'invalid priority',
     ],
-    ['a title that is too long', { title: 'a'.repeat(201) }, 'invalid title'],
+    [
+      'a title that is too long',
+      { title: 'a'.repeat(201) },
+      'Title must be 1 to 200 characters.',
+    ],
     [
       'a description that is too long',
       { title: 'a', description: 'a'.repeat(2001) },
-      'invalid description',
+      'Description must be 2000 characters or fewer.',
     ],
     ['a blank project ID', { title: 'a', projectId: '' }, 'invalid project'],
     [
@@ -384,8 +388,11 @@ describe('POST /api/tasks', () => {
     const tasks = await api.get('/api/tasks')
     // Assert: status returns status 409
     expect(response.status).toBe(409)
-    // Assert: error message is 'task limit reached'
-    expect(response.body).toEqual({ error: 'task limit reached' })
+    // Assert: the message tells the user what to do
+    expect(response.body).toEqual({
+      error:
+        'You have reached the maximum of 200 tasks. Delete a task, then try again.',
+    })
     // Assert: task list remains at 200
     expect(tasks.body).toHaveLength(200)
     await expectCleanConnections()
@@ -533,16 +540,32 @@ describe('PATCH /api/tasks/:id', () => {
   it.each([
     ['status', { status: 'finished' }, 'invalid status'],
     ['priority', { priority: 'urgent' }, 'invalid priority'],
-    ['titleNumber', { title: 1 }, 'invalid title'],
-    ['titleNull', { title: null }, 'invalid title'],
-    ['titleOnlyspaces', { title: '    ' }, 'invalid title'],
-    ['title201', { title: 'a'.repeat(201) }, 'invalid title'],
-    ['descriptionNumber', { description: 1 }, 'invalid description'],
-    ['descriptionNull', { description: null }, 'invalid description'],
+    ['titleNumber', { title: 1 }, 'Title must be 1 to 200 characters.'],
+    ['titleNull', { title: null }, 'Title must be 1 to 200 characters.'],
+    [
+      'titleOnlyspaces',
+      { title: '    ' },
+      'Title must be 1 to 200 characters.',
+    ],
+    [
+      'title201',
+      { title: 'a'.repeat(201) },
+      'Title must be 1 to 200 characters.',
+    ],
+    [
+      'descriptionNumber',
+      { description: 1 },
+      'Description must be 2000 characters or fewer.',
+    ],
+    [
+      'descriptionNull',
+      { description: null },
+      'Description must be 2000 characters or fewer.',
+    ],
     [
       'description2001',
       { description: 'a'.repeat(2001) },
-      'invalid description',
+      'Description must be 2000 characters or fewer.',
     ],
     ['projectIdNumber', { projectId: 1 }, 'invalid project'],
     ['projectIdNull', { projectId: null }, 'invalid project'],

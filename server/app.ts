@@ -135,7 +135,10 @@ export function createApp(
       )
       if (countRows[0].count >= 200) {
         await client.query('ROLLBACK')
-        return res.status(409).json({ error: 'task limit reached' })
+        return res.status(409).json({
+          error:
+            'You have reached the maximum of 200 tasks. Delete a task, then try again.',
+        })
       }
       // 3. your INSERT
       const { rows } = await client.query<TaskRow>(
