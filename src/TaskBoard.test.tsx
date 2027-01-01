@@ -122,6 +122,38 @@ describe('TaskBoard', () => {
     expect(titleInput).toHaveValue('Go to Dinner')
   })
 
+  it('shows the server message when the task limit is reached', async () => {
+    // Arrange
+    const message =
+      'You have reached the maximum of 200 tasks. Delete a task, then try again.'
+    reply(200, [])
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
+    await screen.findByText('No tasks match those filters.')
+    const titleInput = screen.getByLabelText('New task title')
+    // Act: create replay and click button
+    reply(409, { error: message })
+    fireEvent.change(titleInput, { target: { value: 'Go to Dinner' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+    //Assert: the alert box pops up with correct message
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(titleInput).toHaveValue('Go to Dinner')
+  })
+  it('shows that the server could not be reached when adding a task', async () => {
+    // Arrange
+    const message = 'Could not reach the server. Please try again.'
+    reply(200, [])
+    render(<TaskBoard onSessionExpired={onSessionExpired} />)
+    await screen.findByText('No tasks match those filters.')
+    const titleInput = screen.getByLabelText('New task title')
+    // Act: create replay and click button
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.change(titleInput, { target: { value: 'Go to Dinner' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+    //Assert: the alert box pops up with correct message
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(titleInput).toHaveValue('Go to Dinner')
+  })
+
   it('changes the status of a task', async () => {
     reply(200, [uiTask])
     render(<TaskBoard onSessionExpired={onSessionExpired} />)

@@ -13,8 +13,8 @@ import { createBasicAuth, type BasicAuthCredentials } from './basicAuth.js'
 import { apiErrorHandler, requireJson } from './http.js'
 import { createAuthRoutes } from './authRoutes.js'
 import type { RegistrationMode } from './config.js'
-import { createRequireAuth } from './requireAuth.js'
-
+import { createRequireAuth, getCurrentUser } from './requireAuth.js'
+import { findTaskError } from './taskValidation.js'
 const statuses: Status[] = ['todo', 'in-progress', 'done']
 const priorities: Priority[] = ['low', 'medium', 'high']
 
@@ -89,9 +89,11 @@ export function createApp(
   // Everything under /api/tasks needs a signed-in user.
   app.use('/api/tasks', createRequireAuth(pool))
 
-  app.get('/api/tasks', async (_req, res) => {
+  app.get('/api/tasks', async (req, res) => {
+    const user = getCurrentUser(req)
     const { rows } = await pool.query<TaskRow>(
-      'SELECT * FROM tasks ORDER BY created_at DESC',
+      'SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at DESC',
+      [user.id],
     )
     res.json(rows.map(toTask))
   })
@@ -106,30 +108,68 @@ export function createApp(
     if (typeof title !== 'string' || !title.trim()) {
       return res.status(400).json({ error: 'title is required' })
     }
+    const error = findTaskError(req.body)
+    if (error) {
+      return res.status(400).json({ error })
+    }
+
     if (priority !== undefined && !priorities.includes(priority)) {
       return res.status(400).json({ error: 'invalid priority' })
     }
+    const user = getCurrentUser(req)
+    const client = await pool.connect()
+    const ignoreError = () => {}
+    client.on('error', ignoreError)
 
-    const { rows } = await pool.query<TaskRow>(
-      `INSERT INTO tasks
-        (id, title, description, status, priority, project_id, due_date, tags)
-       VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7)
+    try {
+      await client.query('BEGIN')
+
+      // 1. take the key
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        user.id,
+      ])
+      // 2. your count query and 409 check
+      const { rows: countRows } = await client.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM tasks WHERE user_id = $1',
+        [user.id],
+      )
+      if (countRows[0].count >= 200) {
+        await client.query('ROLLBACK')
+        return res.status(409).json({
+          error:
+            'You have reached the maximum of 200 tasks. Delete a task, then try again.',
+        })
+      }
+      // 3. your INSERT
+      const { rows } = await client.query<TaskRow>(
+        `INSERT INTO tasks
+        (id, title, description, status, priority, project_id, due_date, tags,user_id)
+       VALUES ($1, $2, $3, 'todo', $4, $5, $6, $7,$8)
        RETURNING *`,
-      [
-        crypto.randomUUID(),
-        title.trim(),
-        typeof description === 'string' ? description : '',
-        priority ?? 'medium',
-        typeof projectId === 'string' ? projectId : 'personal',
-        typeof dueDate === 'string' ? dueDate : '',
-        Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
-      ],
-    )
-
-    return res.status(201).json(toTask(rows[0]))
+        [
+          crypto.randomUUID(),
+          title.trim(),
+          typeof description === 'string' ? description : '',
+          priority ?? 'medium',
+          typeof projectId === 'string' ? projectId : 'personal',
+          typeof dueDate === 'string' ? dueDate : '',
+          Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [],
+          user.id,
+        ],
+      )
+      await client.query('COMMIT')
+      return res.status(201).json(toTask(rows[0]))
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw error
+    } finally {
+      client.off('error', ignoreError)
+      client.release()
+    }
   })
 
   app.patch('/api/tasks/:id', async (req, res) => {
+    const currentUser = getCurrentUser(req)
     if (!isUuid(req.params.id)) {
       return res.status(400).json({ error: 'invalid task id' })
     }
@@ -141,6 +181,11 @@ export function createApp(
     const { title, description, status, priority, projectId, dueDate, tags } =
       req.body
 
+    const error = findTaskError(req.body)
+    if (error) {
+      return res.status(400).json({ error })
+    }
+
     if (status !== undefined && !statuses.includes(status)) {
       return res.status(400).json({ error: 'invalid status' })
     }
@@ -149,8 +194,8 @@ export function createApp(
     }
 
     const { rows: existing } = await pool.query<TaskRow>(
-      'SELECT * FROM tasks WHERE id = $1',
-      [req.params.id],
+      'SELECT * FROM tasks WHERE id = $1 AND user_id = $2',
+      [req.params.id, currentUser.id],
     )
     if (existing.length === 0) {
       return res.status(404).json({ error: 'task not found' })
@@ -190,7 +235,7 @@ export function createApp(
          due_date = $7,
          tags = $8,
          completed_at = $9
-       WHERE id = $1
+       WHERE id = $1 AND user_id = $10
        RETURNING *`,
       [
         next.id,
@@ -202,6 +247,7 @@ export function createApp(
         next.dueDate,
         next.tags,
         next.completedAt,
+        currentUser.id,
       ],
     )
 
@@ -212,10 +258,11 @@ export function createApp(
     if (!isUuid(req.params.id)) {
       return res.status(400).json({ error: 'invalid task id' })
     }
-
-    const result = await pool.query('DELETE FROM tasks WHERE id = $1', [
-      req.params.id,
-    ])
+    const user = getCurrentUser(req)
+    const result = await pool.query(
+      'DELETE FROM tasks WHERE id = $1 AND user_id= $2',
+      [req.params.id, user.id],
+    )
     if (result.rowCount === 0) {
       return res.status(404).json({ error: 'task not found' })
     }

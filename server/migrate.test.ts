@@ -1,14 +1,20 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { copyFile } from 'node:fs/promises'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { getPendingMigrations, runMigrations } from './migrate.js'
+import {
+  getPendingMigrations,
+  runMigrations,
+  migrationsPath,
+} from './migrate.js'
 import { createEmptyDatabase, testPool } from './test/testDb.js'
 
 const allMigrations = [
   '0001_create_tasks.sql',
   '0002_add_task_checks.sql',
   '0003_create_users_and_sessions.sql',
+  '0004_add_task_owner.sql',
 ]
 let database: Awaited<ReturnType<typeof createEmptyDatabase>>
 
@@ -42,6 +48,22 @@ async function createOldTasksTable(): Promise<void> {
   `)
 }
 
+// Stops before 0004, so a test can add accounts and tasks first.
+async function runMigrationsBeforeOwners(): Promise<void> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'migrations-'))
+  try {
+    for (const name of allMigrations.slice(0, 3)) {
+      await copyFile(
+        path.join(migrationsPath, name),
+        path.join(directory, name),
+      )
+    }
+    await runMigrations(database.pool, directory)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
 describe('runMigrations', () => {
   it('applies every migration to an empty database', async () => {
     const applied = await runMigrations(database.pool)
@@ -70,6 +92,7 @@ describe('runMigrations', () => {
 
   it('keeps existing tasks in a database without migration records', async () => {
     await createOldTasksTable()
+
     await database.pool.query(
       `INSERT INTO tasks (id, title, status, priority, tags)
        VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}')`,
@@ -77,11 +100,84 @@ describe('runMigrations', () => {
     )
     const before = await database.pool.query('SELECT * FROM tasks')
 
+    await runMigrationsBeforeOwners()
+    const userId = await insertUser('12345')
     const applied = await runMigrations(database.pool)
-
-    expect(applied).toEqual(allMigrations)
+    expect(applied).toEqual(['0004_add_task_owner.sql'])
     const after = await database.pool.query('SELECT * FROM tasks')
     expect(after.rows).toHaveLength(1)
+    const updatedTask = { ...before.rows[0], user_id: userId }
+    expect(after.rows).toEqual([updatedTask])
+  })
+  it('refuses to guess the owner when there are two accounts', async () => {
+    // Arrange: old tasks table with 1 task (copy from the test above)
+    await createOldTasksTable()
+
+    await database.pool.query(
+      `INSERT INTO tasks (id, title, status, priority, tags)
+       VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}')`,
+      [crypto.randomUUID()],
+    )
+
+    // Arrange: run 0001-0003
+    await runMigrationsBeforeOwners()
+
+    // Arrange: create two accounts
+    await insertUser('12345')
+    await insertUser('5678')
+
+    // Arrange: save the tasks as "before"
+    const before = await database.pool.query('SELECT * FROM tasks')
+
+    // Act + Assert: 21000 means the owner lookup found more than one account
+    await expect(runMigrations(database.pool)).rejects.toMatchObject({
+      message: '0004_add_task_owner.sql failed and was rolled back',
+      cause: { code: '21000' },
+    })
+    const after = await database.pool.query('SELECT * FROM tasks')
+
+    // Assert: the tasks are the same as before
+    expect(after.rows).toEqual(before.rows)
+  })
+
+  it('succeeds with two accounts when there are no tasks to assign', async () => {
+    await runMigrationsBeforeOwners()
+    await insertUser('12345')
+    await insertUser('5678')
+
+    const applied = await runMigrations(database.pool)
+
+    expect(applied).toEqual(['0004_add_task_owner.sql'])
+    const tasks = await database.pool.query('SELECT * FROM tasks')
+    expect(tasks.rows).toEqual([])
+  })
+
+  it('refuses to apply owner migration with no users', async () => {
+    // Arrange: old tasks table with 1 task (copy from the test above)
+    await createOldTasksTable()
+
+    await database.pool.query(
+      `INSERT INTO tasks (id, title, status, priority, tags)
+       VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}')`,
+      [crypto.randomUUID()],
+    )
+
+    // Arrange: run 0001-0003
+    await runMigrationsBeforeOwners()
+
+    // Do not create any accounts
+
+    // Arrange: save the tasks as "before"
+    const before = await database.pool.query('SELECT * FROM tasks')
+
+    // Act + Assert: 23502 means a task was left without an owner
+    await expect(runMigrations(database.pool)).rejects.toMatchObject({
+      message: '0004_add_task_owner.sql failed and was rolled back',
+      cause: { code: '23502', table: 'tasks', column: 'user_id' },
+    })
+    const after = await database.pool.query('SELECT * FROM tasks')
+
+    // Assert: the tasks are the same as before
     expect(after.rows).toEqual(before.rows)
   })
 })
@@ -207,12 +303,13 @@ describe('task constraints', () => {
     ['priority', 'todo', 'urgent', 'tasks_priority_check'],
   ])('rejects an invalid %s', async (_name, status, priority, constraint) => {
     await runMigrations(database.pool)
+    const userId = await insertUser('12345')
 
     await expect(
       database.pool.query(
-        `INSERT INTO tasks (id, title, status, priority)
-         VALUES ($1, 'Bad task', $2, $3)`,
-        [crypto.randomUUID(), status, priority],
+        `INSERT INTO tasks (id, title, status, priority,user_id)
+         VALUES ($1, 'Bad task', $2, $3,$4)`,
+        [crypto.randomUUID(), status, priority, userId],
       ),
     ).rejects.toMatchObject({ code: '23514', constraint })
   })
@@ -237,6 +334,50 @@ describe('task constraints', () => {
       'SELECT name FROM schema_migrations',
     )
     expect(records.rows).toEqual([{ name: '0001_create_tasks.sql' }])
+  })
+
+  it('deletes tasks when their user is deleted', async () => {
+    await runMigrations(database.pool)
+    const userId = await insertUser('kevin')
+
+    await database.pool.query(
+      `INSERT INTO tasks (id, title, status, priority, tags,user_id)
+       VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}',$2)`,
+      [crypto.randomUUID(), userId],
+    )
+
+    await database.pool.query('DELETE FROM users WHERE id = $1', [userId])
+
+    const { rows } = await database.pool.query(
+      'SELECT * FROM tasks WHERE user_id= $1',
+      [userId],
+    )
+    expect(rows).toEqual([])
+  })
+
+  it('rejects a task for a user that does not exist', async () => {
+    await runMigrations(database.pool)
+    const userId = crypto.randomUUID()
+
+    await expect(
+      database.pool.query(
+        `INSERT INTO tasks (id, title, status, priority, tags,user_id)
+       VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}',$2)`,
+        [crypto.randomUUID(), userId],
+      ),
+    ).rejects.toMatchObject({ code: '23503', constraint: 'tasks_user_id_fkey' })
+  })
+
+  it('rejects a task that does not have a user', async () => {
+    await runMigrations(database.pool)
+
+    await expect(
+      database.pool.query(
+        `INSERT INTO tasks (id, title, status, priority, tags)
+       VALUES ($1, 'My real task', 'in-progress', 'high', '{docker}')`,
+        [crypto.randomUUID()],
+      ),
+    ).rejects.toMatchObject({ code: '23502', column: 'user_id' })
   })
 })
 

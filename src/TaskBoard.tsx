@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ApiError,
   createTask,
   deleteTask,
   getTasks,
@@ -89,6 +90,8 @@ function TaskBoard({ onSessionExpired }: TaskBoardProps) {
   function showError(error: unknown, message: string) {
     if (error instanceof SessionExpiredError) {
       onSessionExpired(error.message)
+    } else if (error instanceof ApiError && error.status !== 500) {
+      setError(error.message)
     } else {
       setError(message)
     }

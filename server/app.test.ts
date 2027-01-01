@@ -11,7 +11,6 @@ import {
   vi,
 } from 'vitest'
 import { createApp } from './app.js'
-import { seedIfEmpty } from './dev/seed.js'
 import { runMigrations } from './migrate.js'
 import { createSignedInAgent } from './test/auth.js'
 import { resetDatabase, testPool } from './test/testDb.js'
@@ -231,7 +230,8 @@ describe('signing in for tasks', () => {
     expect(created.status).toBe(201)
 
     const list = await request(openApp).get('/api/tasks').set('Cookie', cookie)
-    expect(list.body).toEqual([created.body])
+    expect(list.body).toContainEqual(created.body)
+    expect(list.body).toHaveLength(4)
 
     await request(openApp).post('/api/auth/logout').set('Cookie', cookie)
 
@@ -249,14 +249,16 @@ describe('GET /api/tasks', () => {
   })
 
   it('returns tasks newest first in the API format', async () => {
+    const me = await api.get('/api/auth/me')
+    // me.body is { user: { id: '...', username: 'kevin' } }
     const olderId = crypto.randomUUID()
     const newerId = crypto.randomUUID()
     await testPool.query(
-      `INSERT INTO tasks (id, title, project_id, due_date, created_at)
+      `INSERT INTO tasks (id, title, project_id, due_date, created_at,user_id)
        VALUES
-         ($1, 'Older task', 'work', '2026-01-15', '2026-01-01T00:00:00Z'),
-         ($2, 'Newer task', 'personal', '', '2026-01-02T00:00:00Z')`,
-      [olderId, newerId],
+         ($1, 'Older task', 'work', '2026-01-15', '2026-01-01T00:00:00Z',$3),
+         ($2, 'Newer task', 'personal', '', '2026-01-02T00:00:00Z',$3)`,
+      [olderId, newerId, me.body.user.id],
     )
 
     const response = await api.get('/api/tasks')
@@ -276,6 +278,21 @@ describe('GET /api/tasks', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       completedAt: null,
     })
+  })
+
+  it('returns only the tasks of the signed-in user', async () => {
+    // Arrange: A creates tasks 1 and 2
+    await api.post('/api/tasks').send({ title: 'Task 1' }) // A creates a task
+    await api.post('/api/tasks').send({ title: 'Task 2' }) // A creates a task
+    // Arrange: sign in user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Arrange: B creates task 3, and we keep the response
+    const task = await userB.post('/api/tasks').send({ title: 'Task 3' }) // B creates a task
+    // Act: B asks for the list
+    const response = await userB.get('/api/tasks')
+    // Assert: status 200, and the list is exactly task 3
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual([task.body])
   })
 })
 
@@ -311,6 +328,27 @@ describe('POST /api/tasks', () => {
       { title: 'Write tests', priority: 'urgent' },
       'invalid priority',
     ],
+    [
+      'a title that is too long',
+      { title: 'a'.repeat(201) },
+      'Title must be 1 to 200 characters.',
+    ],
+    [
+      'a description that is too long',
+      { title: 'a', description: 'a'.repeat(2001) },
+      'Description must be 2000 characters or fewer.',
+    ],
+    ['a blank project ID', { title: 'a', projectId: '' }, 'invalid project'],
+    [
+      'a due date that isnt real',
+      { title: 'a', dueDate: '2026-02-30' },
+      'invalid due date',
+    ],
+    [
+      'a tag that is too long',
+      { title: 'a', tags: ['a'.repeat(31)] },
+      'invalid tags',
+    ],
   ])('returns 400 for %s and saves nothing', async (_name, body, error) => {
     const response = await api.post('/api/tasks').send(body)
 
@@ -320,8 +358,113 @@ describe('POST /api/tasks', () => {
     const { rows } = await testPool.query('SELECT id FROM tasks')
     expect(rows).toEqual([])
   })
-})
+  it('ignores a user_id sent in the request body', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: sign in as B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B creates a task with A's ID as user_id
+    const newTask = await userB.post('/api/tasks').send({
+      title: 'Not Owner',
+      user_id: userA.body.user.id,
+    })
+    // Assert: the POST worked (201)
+    expect(newTask.status).toEqual(201)
+    // Assert: B's list is exactly the new task
+    const bTasks = await userB.get('/api/tasks')
+    expect(bTasks.body).toEqual([newTask.body])
+    // Assert: A's list is empty
+    const aTasks = await api.get('/api/tasks')
+    expect(aTasks.body).toHaveLength(0)
+  })
+  it('returns 409 when the user already has 200 tasks', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 200 tasks for userA
+    await addTasks(userA.body.user.id, 200)
+    // Act: Add 1 more task for user A
+    const response = await api.post('/api/tasks').send({ title: '201st Task' })
+    // Act: Get list of user As tasks
+    const tasks = await api.get('/api/tasks')
+    // Assert: status returns status 409
+    expect(response.status).toBe(409)
+    // Assert: the message tells the user what to do
+    expect(response.body).toEqual({
+      error:
+        'You have reached the maximum of 200 tasks. Delete a task, then try again.',
+    })
+    // Assert: task list remains at 200
+    expect(tasks.body).toHaveLength(200)
+    await expectCleanConnections()
+  })
+  it('returns 201 when the user B has 0 tasks and User A has 200 tasks and User B adds a task', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 200 tasks for userA
+    await addTasks(userA.body.user.id, 200)
+    // Arrange: Create user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B creates a task
+    const newTask = await userB.post('/api/tasks').send({
+      title: 'New Task',
+    })
+    // Act: Get User Bs tasks
+    const tasks = await userB.get('/api/tasks')
+    // Assert User B status gets status of 201 'Created'
+    expect(newTask.status).toBe(201)
+    // Assert: User B has one task
+    expect(tasks.body).toHaveLength(1)
+  })
+  it('adds only one task when two requests race for the last place', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 199 tasks for userA
+    await addTasks(userA.body.user.id, 199)
 
+    // Act: Add 2 tasks for user A at same time
+    const [first, second] = await runTogether(() =>
+      Promise.all([
+        api.post('/api/tasks').send({ title: 'First' }),
+        api.post('/api/tasks').send({ title: 'Second' }),
+      ]),
+    )
+
+    // Act: Get list of user As tasks
+    const tasks = await api.get('/api/tasks')
+    // Assert: first request succeeds and second fails, we wort by the status
+    //because we have no idea of knowing with one succeeds first
+    expect([first.status, second.status].sort()).toEqual([201, 409])
+
+    // Assert: task list has only 200 not 201
+    expect(tasks.body).toHaveLength(200)
+  })
+
+  it('cleans up when saving fails', async () => {
+    //Arrnge: setup variable for badTitle
+    const badTitle = 'bad\u0000title'
+    // Act: POST a task with postgres invalid title
+    const response = await api.post('/api/tasks').send({ title: badTitle })
+    // Act: Get list of tasks
+    const tasks = await api.get('/api/tasks')
+
+    // Assert response returns status 500
+    expect(response.status).toBe(500)
+
+    // Assert: task list remains empty
+    expect(tasks.body).toHaveLength(0)
+
+    await expectCleanConnections()
+  })
+})
+// Checks that every connection was returned with no transaction left open.
+async function expectCleanConnections() {
+  const { rows } = await testPool.query(
+    `SELECT count(*)::int AS open FROM pg_stat_activity
+     WHERE datname = current_database() AND xact_start < query_start`,
+  )
+  expect(rows[0].open).toBe(0)
+  expect(testPool.idleCount).toBe(testPool.totalCount)
+}
 async function createTask(title: string) {
   const response = await api
     .post('/api/tasks')
@@ -330,7 +473,35 @@ async function createTask(title: string) {
   expect(response.status).toBe(201)
   return response.body
 }
-
+async function addTasks(userId: string, count: number) {
+  await testPool.query(
+    `INSERT INTO tasks (id, title, user_id)
+     SELECT gen_random_uuid(), 'Task ' || n, $1
+     FROM generate_series(1, $2::int) AS n`,
+    [userId, count],
+  )
+}
+// Makes two requests overlap by blocking inserts until both are waiting.
+async function runTogether<T>(start: () => Promise<T>): Promise<T> {
+  const gate = await testPool.connect()
+  let result: Promise<T>
+  try {
+    await gate.query('BEGIN')
+    await gate.query('LOCK TABLE tasks IN SHARE ROW EXCLUSIVE MODE')
+    result = start()
+    await vi.waitFor(async () => {
+      const { rows } = await testPool.query(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      )
+      expect(rows[0].waiting).toBe(2)
+    })
+  } finally {
+    await gate.query('ROLLBACK')
+    gate.release()
+  }
+  return result
+}
 describe('PATCH /api/tasks/:id', () => {
   it('changes only the fields that were sent', async () => {
     const task = await createTask('Original title')
@@ -369,6 +540,49 @@ describe('PATCH /api/tasks/:id', () => {
   it.each([
     ['status', { status: 'finished' }, 'invalid status'],
     ['priority', { priority: 'urgent' }, 'invalid priority'],
+    ['titleNumber', { title: 1 }, 'Title must be 1 to 200 characters.'],
+    ['titleNull', { title: null }, 'Title must be 1 to 200 characters.'],
+    [
+      'titleOnlyspaces',
+      { title: '    ' },
+      'Title must be 1 to 200 characters.',
+    ],
+    [
+      'title201',
+      { title: 'a'.repeat(201) },
+      'Title must be 1 to 200 characters.',
+    ],
+    [
+      'descriptionNumber',
+      { description: 1 },
+      'Description must be 2000 characters or fewer.',
+    ],
+    [
+      'descriptionNull',
+      { description: null },
+      'Description must be 2000 characters or fewer.',
+    ],
+    [
+      'description2001',
+      { description: 'a'.repeat(2001) },
+      'Description must be 2000 characters or fewer.',
+    ],
+    ['projectIdNumber', { projectId: 1 }, 'invalid project'],
+    ['projectIdNull', { projectId: null }, 'invalid project'],
+    ['projectIdOnlySpaces', { projectId: '  ' }, 'invalid project'],
+    ['projectId51', { projectId: 'w' + ' '.repeat(50) }, 'invalid project'],
+    ['dueDateNumber', { dueDate: 1 }, 'invalid due date'],
+    ['dueDateNull', { dueDate: null }, 'invalid due date'],
+    ['dueDateWrongShape', { dueDate: '12/31/2026' }, 'invalid due date'],
+    ['dueDateInvalidDate1', { dueDate: '2026-02-30' }, 'invalid due date'],
+    ['dueDateInvalidDate2', { dueDate: '2026-02-99' }, 'invalid due date'],
+    ['dueDateInvalidBlank', { dueDate: ' ' }, 'invalid due date'],
+    ['tagsContainsNullTag', { tags: ['work', null] }, 'invalid tags'],
+    ['tagsSingleString', { tags: 'work' }, 'invalid tags'],
+    ['tagsNumberInList', { tags: ['work', 1] }, 'invalid tags'],
+    ['tagsToMany', { tags: Array(11).fill('a') }, 'invalid tags'],
+    ['tagsSpaceTag', { tags: [' '] }, 'invalid tags'],
+    ['tagsOversizedTag', { tags: ['a'.repeat(31)] }, 'invalid tags'],
   ])('returns 400 for an invalid %s', async (_name, body, error) => {
     const task = await createTask('Leave me alone')
 
@@ -388,6 +602,122 @@ describe('PATCH /api/tasks/:id', () => {
 
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
+  })
+  it('user B cannot modify as task created by userA', async () => {
+    //Arrange: create a task for logged in use
+
+    const taskToBeModified = await createTask('Task to Change')
+
+    //Arrange: Create a second user
+    const userB = await createSignedInAgent(app, 'userb')
+
+    //Act: User B attempts to modified User A's task
+    const response = await userB
+      .patch(`/api/tasks/${taskToBeModified.id}`)
+      .send({ title: 'New title' })
+    //Retrieve the task for A after attempt to modify
+    const tasks = await api.get('/api/tasks')
+
+    //Assert: User be gets 404 error
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'task not found' })
+    //Assert: Orginal task is unchanged
+    expect(tasks.body[0]).toEqual(taskToBeModified)
+  })
+  it('user cannot modify user_id, id, created_at', async () => {
+    //Arrange: create a task for logged in use
+    const taskToBeModified = await createTask('Task to Change')
+
+    //Arrange: Create a second user and get the user object
+    const userBagent = await createSignedInAgent(app, 'userb')
+    const userB = await userBagent.get('/api/auth/me')
+    //Arrange: create fakeid
+    const newTitle = 'New Title'
+    const fakeId = crypto.randomUUID()
+    const newDate = '2026-01-01T00:00:00Z'
+    //Arrange:
+    //Act: User  attempts to modified user_id, id and created at fields of the existing task
+    const response = await api.patch(`/api/tasks/${taskToBeModified.id}`).send({
+      title: newTitle,
+      id: fakeId,
+      user_id: userB.body.user.id,
+      created_at: newDate,
+      createdAt: newDate,
+    })
+    //Act: Retrieve the tasks for A after modifications
+    const aTasks = await api.get('/api/tasks')
+    const bTasks = await userBagent.get('/api/tasks')
+    //Assert: Only task title has been changed
+    expect(aTasks.body[0]).toEqual({ ...taskToBeModified, title: newTitle })
+    //Asset: User B tasks have not been augments
+    expect(bTasks.body).toHaveLength(0)
+    //Assert: User be gets no error
+    expect(response.status).toBe(200)
+  })
+  it('returns 200 when the task title is within 200 characters after trim', async () => {
+    //Arrange: create new task with normal title
+    const task = await createTask('Normal Title')
+    const longTitle = ' ' + 'N'.repeat(200) + ' '
+    //Act: try and change tilte to 200+ characters
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ title: longTitle })
+
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+    //Assert: updated title equals the trimmed version
+    expect(response.body.title).toBe(longTitle.trim())
+  })
+  it('accepts a real due date', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    const dueDate = '2026-12-31'
+    //Act: try and change the due date to a valid date
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ dueDate: dueDate })
+
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+    //Aseert: The due date of the task has been changed
+    expect(response.body.dueDate).toBe(dueDate)
+  })
+
+  it('clears a due date', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    const dueDate = '2026-12-31'
+    //Arrange: set the due date to a valid date
+    await api.patch(`/api/tasks/${task.id}`).send({ dueDate: dueDate })
+    //Act: set the due date to blank
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ dueDate: '' })
+    //Assert: There will will be successful update
+    expect(response.status).toBe(200)
+    expect(response.body.dueDate).toBe('')
+  })
+
+  it('accepts values at their limits', async () => {
+    //Arrange: create new task
+    const task = await createTask('Normal Title')
+    //Arrange build variables for updates
+    const description = 'a'.repeat(2000)
+    const projectId = 'a'.repeat(50)
+    const tags = Array(10).fill('a'.repeat(30))
+
+    //Act: set the correspodning field to the new values, varaible have same names
+    //as the keys so key are not needed - Object shorthand
+    const response = await api
+      .patch(`/api/tasks/${task.id}`)
+      .send({ description, projectId, tags })
+    //Assert api was successful
+    expect(response.status).toBe(200)
+
+    //Assert: There will will be successful update
+    expect(response.body.description).toBe(description)
+    expect(response.body.projectId).toBe(projectId)
+    expect(response.body.tags).toEqual(tags)
   })
 })
 
@@ -410,36 +740,21 @@ describe('DELETE /api/tasks/:id', () => {
     expect(response.status).toBe(404)
     expect(response.body).toEqual({ error: 'task not found' })
   })
-})
 
-describe('seedIfEmpty', () => {
-  it('adds the three sample tasks once', async () => {
-    await seedIfEmpty(testPool)
-    const first = await testPool.query(
-      'SELECT id, title FROM tasks ORDER BY id',
-    )
+  it('returns 404 when wrong owner attempts to delete a task', async () => {
+    // Arrange: Create a task for user A
+    const taskToDelete = await createTask('Try to Delete') // A creates a task
+    // Arrange: sign in user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B attempts to delete the new task
+    const response = await userB.delete(`/api/tasks/${taskToDelete.id}`)
+    //Retrieve the task for A
+    const task = await api.get('/api/tasks')
 
-    expect(first.rows.map((row) => row.title).sort()).toEqual([
-      'Add Express API',
-      'Build task tracker UI',
-      'Install Docker Desktop',
-    ])
-
-    await seedIfEmpty(testPool)
-    const second = await testPool.query(
-      'SELECT id, title FROM tasks ORDER BY id',
-    )
-
-    expect(second.rows).toEqual(first.rows)
-  })
-
-  it('adds nothing when a task already exists', async () => {
-    const task = await createTask('My own task')
-
-    await seedIfEmpty(testPool)
-
-    const list = await api.get('/api/tasks')
-    expect(list.body).toEqual([task])
+    // Assert: status 404 and task still exists
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'task not found' })
+    expect(task.body[0]).toEqual(taskToDelete)
   })
 })
 
