@@ -389,6 +389,24 @@ describe('POST /api/tasks', () => {
     expect(tasks.body).toHaveLength(200)
     await expectCleanConnections()
   })
+  it('returns 201 when the user B has 0 tasks and User A has 200 tasks and User B adds a task', async () => {
+    // Arrange: get A's ID
+    const userA = await api.get('/api/auth/me')
+    // Arrange: Create 200 tasks for userA
+    await addTasks(userA.body.user.id, 200)
+    // Arrange: Create user B
+    const userB = await createSignedInAgent(app, 'userb')
+    // Act: B creates a task
+    const newTask = await userB.post('/api/tasks').send({
+      title: 'New Task',
+    })
+    // Act: Get User Bs tasks
+    const tasks = await userB.get('/api/tasks')
+    // Assert User B status gets status of 201 'Created'
+    expect(newTask.status).toBe(201)
+    // Assert: User B has one task
+    expect(tasks.body).toHaveLength(1)
+  })
   it('adds only one task when two requests race for the last place', async () => {
     // Arrange: get A's ID
     const userA = await api.get('/api/auth/me')
@@ -637,6 +655,8 @@ describe('PATCH /api/tasks/:id', () => {
 
     //Assert: There will will be successful update
     expect(response.status).toBe(200)
+    //Aseert: The due date of the task has been changed
+    expect(response.body.dueDate).toBe(dueDate)
   })
 
   it('clears a due date', async () => {
